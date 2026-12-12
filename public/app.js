@@ -1,0 +1,840 @@
+(function () {
+  'use strict';
+  var TYPES = ['Purchase', 'Payment', 'Refund', 'Fee/Interest'];
+  var TABS = ['dashboard', 'transactions', 'cards', 'billing', 'settings'];
+  var state = null, tab = parseTab(), authStatus = 'pin';
+  var pg = { tx: { page: 1, size: loadSize('tx') }, bill: { page: 1, size: loadSize('bill') } };
+  function loadSize(k) { try { var n = Number(localStorage.getItem('kk-size-' + k)); return [10, 25, 50, 100].indexOf(n) >= 0 ? n : 25; } catch (e) { return 25; } }
+  function saveSize(k, n) { try { localStorage.setItem('kk-size-' + k, String(n)); } catch (e) {} }
+  var confirmDel = null, filt = freshFilt(), busy = false, opener = null;
+  function freshFilt() { return { q: '', card: '', labels: [], match: 'any', pay: '' }; }
+  var sel = new Set(), txView = { pageIds: [], matchIds: [] };
+  var sortSt = { tx: { key: 'date', dir: 'desc' }, bill: { key: 'due', dir: 'desc' } };
+  var LABEL_COLORS = [['#2F5FD0', 'Blue'], ['#7B3FBF', 'Purple'], ['#1E7B4F', 'Green'], ['#B26A00', 'Amber'], ['#B3261E', 'Red'], ['#0F766E', 'Teal'], ['#B0307A', 'Pink'], ['#44546A', 'Slate']];
+  var MAX_TX_LABELS = 3;
+
+  var $ = function (s) { return document.querySelector(s); };
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var fmt = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 });
+  var rp = function (n) { return fmt.format(Math.round(n || 0)); };
+  var pct = function (n) { return (n * 100).toFixed(1).replace('.', ',') + '%'; };
+  function iso(d) { var p = function (x) { return String(x).padStart(2, '0'); }; return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }
+  function todayISO() { return iso(new Date()); }
+  function addDays(n) { var d = new Date(); d.setDate(d.getDate() + n); return iso(d); }
+  function daysUntil(s) { return Math.round((new Date(s + 'T00:00:00') - new Date(todayISO() + 'T00:00:00')) / 864e5); }
+  function dshow(s) { return s ? new Date(s + 'T00:00:00').toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : ''; }
+  function parseTab() { var h = (location.hash || '').slice(1); return TABS.indexOf(h) >= 0 ? h : 'dashboard'; }
+
+  /* ---------- icons (inline SVG, stroke-based) ---------- */
+  var ICONS = {
+    dashboard: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+    transactions: '<path d="M7 7h13l-3-3"/><path d="M17 17H4l3 3"/>',
+    cards: '<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19"/><path d="M6.5 15h4"/>',
+    billing: '<rect x="3.5" y="4.5" width="17" height="16" rx="2.5"/><path d="M8 2.5v4M16 2.5v4M3.5 9.5h17"/><path d="M12 13v3l2 1"/>',
+    settings: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
+    logout: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5"/><path d="M5 12h11"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
+    system: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+    download: '<path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/>',
+    file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/>',
+    search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>',
+    x: '<path d="M6 6l12 12M18 6L6 18"/>',
+    arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+    lock: '<rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/>',
+    check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/>',
+    spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="2.5"/>'
+  };
+  function icon(n, cls) { return '<svg class="ico' + (cls ? ' ' + cls : '') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[n] || '') + '</svg>'; }
+
+  /* ---------- theme ---------- */
+  var THEMES = ['system', 'light', 'dark'];
+  var theme = (function () { try { var t = localStorage.getItem('kk-theme'); return THEMES.indexOf(t) >= 0 ? t : 'system'; } catch (e) { return 'system'; } })();
+  function applyTheme() {
+    if (theme === 'system') document.documentElement.removeAttribute('data-theme');
+    else document.documentElement.setAttribute('data-theme', theme);
+  }
+  applyTheme();
+  function themeBtn(cls) {
+    var next = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
+    var name = { system: 'System', light: 'Light', dark: 'Dark' }[theme];
+    return '<button type="button" class="iconbtn ' + (cls || '') + '" data-act="theme" aria-label="Theme: ' + name + '. Switch to ' + next + '" title="Theme: ' + name + '">' + icon(theme === 'system' ? 'system' : theme === 'light' ? 'sun' : 'moon') + '<span class="iconbtn-l">' + name + ' theme</span></button>';
+  }
+
+  function toast(msg, ok) {
+    var old = $('.toast'); if (old) old.remove();
+    var t = document.createElement('div'); t.className = 'toast' + (ok ? ' ok' : ' err'); t.setAttribute('role', ok ? 'status' : 'alert');
+    t.innerHTML = icon(ok ? 'check' : 'alert'); var s = document.createElement('span'); s.textContent = msg; t.appendChild(s);
+    document.body.appendChild(t); setTimeout(function () { t.classList.add('out'); setTimeout(function () { t.remove(); }, 250); }, 3200);
+  }
+
+  /* ---------- API ---------- */
+  function api(method, path, body) {
+    var opts = { method: method, headers: { 'X-Requested-With': 'fetch' }, credentials: 'same-origin' };
+    if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+    return fetch(path, opts).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (r.status === 401 && path !== '/api/auth/login' && path !== '/api/auth/setup') { signedOut(); }
+        if (!r.ok) throw new Error(j.error || 'Request failed');
+        return j;
+      });
+    });
+  }
+  // Download a file produced by a POST/GET endpoint, surfacing server errors as toasts.
+  function download(method, path, body, fallbackName) {
+    var opts = { method: method, credentials: 'same-origin', headers: { 'X-Requested-With': 'fetch' } };
+    if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
+    return fetch(path, opts).then(function (r) {
+      if (r.status === 401) signedOut();
+      if (!r.ok) return r.json().catch(function () { return {}; }).then(function (j) { throw new Error(j.error || 'Download failed'); });
+      var cd = r.headers.get('Content-Disposition') || '', m = cd.match(/filename="([^"]+)"/);
+      return r.blob().then(function (blob) {
+        var a = document.createElement('a'), u = URL.createObjectURL(blob);
+        a.href = u; a.download = m ? m[1] : fallbackName; document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function () { URL.revokeObjectURL(u); }, 3000);
+      });
+    });
+  }
+  function signedOut() {
+    state = null; sel.clear(); filt = freshFilt(); confirmDel = null;
+    closeSheet(true); render();
+  }
+  function reload() {
+    return api('GET', '/api/data').then(function (d) {
+      state = d;
+      var have = new Set(d.transactions.map(function (t) { return t.id; }));
+      sel.forEach(function (id) { if (!have.has(id)) sel.delete(id); });
+      filt.labels = filt.labels.filter(function (x) { return x === 'none' || d.labels.some(function (l) { return l.id === x; }); });
+      render();
+    });
+  }
+  // After adding/editing a transaction, make sure it is actually visible in the Transactions list:
+  // clear filters that would hide it and jump to the page that contains it.
+  function revealTx(id) {
+    if (!id || tab !== 'transactions' || !state) return;
+    if (!state.transactions.some(function (t) { return t.id === id; })) return;
+    if (!txFiltered().some(function (t) { return t.id === id; })) { filt = freshFilt(); }
+    var list = sortList('tx', txFiltered(), txSortVal), idx = list.findIndex(function (t) { return t.id === id; });
+    if (idx >= 0) pg.tx.page = Math.floor(idx / pg.tx.size) + 1;
+    render();
+  }
+  function act(fn, okMsg) {
+    if (busy) return Promise.resolve();
+    busy = true;
+    return fn().then(function () { if (okMsg) toast(okMsg, true); }).catch(function (e) { toast(e.message); }).then(function () { busy = false; });
+  }
+
+  /* ---------- calculations ---------- */
+  function cardOf(id) { return state.cards.find(function (c) { return c.id === id; }); }
+  function cardName(id) { var c = cardOf(id); return c ? c.name : 'Deleted card'; }
+  function balance(id) {
+    var b = 0;
+    state.transactions.forEach(function (t) { if (t.cardId !== id) return; if (t.type === 'Purchase' || t.type === 'Fee/Interest') b += t.amount; else b -= t.amount; });
+    return b;
+  }
+  function billInfo(b) {
+    var rem = Math.max(b.stmtBal - b.paid, 0), d = daysUntil(b.dueDate), s, c;
+    if (rem <= 0) { s = 'Paid'; c = 'ok'; }
+    else if (b.minDue > 0 && b.paid >= b.minDue) { s = d < 0 ? 'Min paid, overdue' : 'Min paid'; c = d < 0 ? 'bad' : 'warn'; }
+    else if (d < 0) { s = 'Overdue'; c = 'bad'; }
+    else if (d <= 5) { s = 'Due soon'; c = 'warn'; }
+    else { s = 'Upcoming'; c = 'neutral'; }
+    return { rem: rem, days: d, status: s, cls: c };
+  }
+  function totals() {
+    var limit = 0, bal = 0; state.cards.forEach(function (c) { limit += c.limit || 0; bal += balance(c.id); });
+    var ym = todayISO().slice(0, 7), spent = 0;
+    state.transactions.forEach(function (t) { if (t.type === 'Purchase' && t.date.slice(0, 7) === ym) spent += t.amount; });
+    var owed = 0, soon = 0, over = 0;
+    state.statements.forEach(function (b) { var i = billInfo(b); owed += i.rem; if (i.status === 'Due soon') soon++; if (i.cls === 'bad' && i.rem > 0) over++; });
+    return { limit: limit, bal: bal, avail: limit - bal, util: limit ? bal / limit : 0, spent: spent, owed: owed, soon: soon, over: over };
+  }
+  function utilCls(u) { return u >= 0.7 ? 'bad' : u >= 0.3 ? 'warn' : 'ok'; }
+  function barW(u) { return Math.min(Math.max(u, 0) * 100, 100).toFixed(2); }
+
+  /* ---------- helpers & sorting ---------- */
+  function labelOf(id) { return state.labels.find(function (l) { return l.id === id; }); }
+  function chip(l) { return '<span class="lbl" style="--c:' + esc(l.color) + '">' + esc(l.name) + '</span>'; }
+  function chipsFor(t) { var h = (t.labels || []).map(labelOf).filter(Boolean).map(chip).join(''); return h ? '<div class="chips-inline">' + h + '</div>' : ''; }
+  function signedAmt(t) { return (t.type === 'Payment' || t.type === 'Refund') ? -t.amount : t.amount; }
+  var TX_COLS = [['date', 'Date'], ['card', 'Card'], ['desc', 'Description'], ['cat', 'Category'], ['type', 'Type'], ['amount', 'Amount', 'num']];
+  var BILL_COLS = [['card', 'Card'], ['stmt', 'Statement'], ['due', 'Due'], ['bal', 'Balance', 'num'], ['min', 'Minimum', 'num'], ['paid', 'Paid', 'num'], ['rem', 'Remaining', 'num'], ['status', 'Status']];
+  var DESC_FIRST = { date: 1, amount: 1, stmt: 1, due: 1, bal: 1, min: 1, paid: 1, rem: 1 };
+  var STATUS_ORDER = { 'Overdue': 0, 'Min paid, overdue': 1, 'Due soon': 2, 'Min paid': 3, 'Upcoming': 4, 'Paid': 5 };
+
+  function txSortVal(col, t) {
+    return col === 'date' ? t.date : col === 'card' ? cardName(t.cardId).toLowerCase() : col === 'desc' ? t.desc.toLowerCase() : col === 'cat' ? t.cat.toLowerCase() : col === 'type' ? t.type : signedAmt(t);
+  }
+  function billSortVal(col, b) {
+    return col === 'card' ? cardName(b.cardId).toLowerCase() : col === 'stmt' ? b.stmtDate : col === 'due' ? b.dueDate : col === 'bal' ? b.stmtBal : col === 'min' ? b.minDue : col === 'paid' ? b.paid : col === 'rem' ? billInfo(b).rem : STATUS_ORDER[billInfo(b).status];
+  }
+  function sortList(k, list, valFn) {
+    var s = sortSt[k], m = s.dir === 'asc' ? 1 : -1;
+    return list.slice().sort(function (a, b) {
+      var x = valFn(s.key, a), y = valFn(s.key, b);
+      var c = typeof x === 'number' ? x - y : String(x).localeCompare(String(y));
+      return c ? c * m : (a.id - b.id) * m;
+    });
+  }
+  function sortHead(k, cols, lead, trail) {
+    var s = sortSt[k];
+    return '<tr>' + (lead || '') + cols.map(function (c) {
+      var on = s.key === c[0], aria = on ? (s.dir === 'asc' ? 'ascending' : 'descending') : 'none';
+      return '<th scope="col" class="' + (c[2] || '') + '" aria-sort="' + aria + '"><button type="button" class="sortbtn' + (on ? ' on' : '') + '" data-act="sort" data-k="' + k + '" data-col="' + c[0] + '">' + c[1] +
+        '<span class="arr" aria-hidden="true">' + (on ? (s.dir === 'asc' ? '↑' : '↓') : '↕') + '</span></button></th>';
+    }).join('') + (trail || '') + '</tr>';
+  }
+  function paged(k, list) {
+    var p = pg[k], pages = Math.max(1, Math.ceil(list.length / p.size));
+    if (p.page > pages) p.page = pages; if (p.page < 1) p.page = 1;
+    var s = (p.page - 1) * p.size;
+    return { items: list.slice(s, s + p.size), start: list.length ? s + 1 : 0, end: Math.min(s + p.size, list.length), pages: pages, total: list.length };
+  }
+  function pagerHtml(k, info) {
+    if (!info.total) return '';
+    var p = pg[k], first = p.page <= 1, last = p.page >= info.pages;
+    var btn = function (act, label, off, aria) { return '<button type="button" class="btn ghost small" data-act="' + act + '" data-k="' + k + '"' + (off ? ' disabled' : '') + ' aria-label="' + aria + '">' + label + '</button>'; };
+    return '<nav class="pager" aria-label="Pagination"><span class="muted" aria-live="polite">Showing <b>' + info.start + '–' + info.end + '</b> of <b>' + info.total + '</b></span>' +
+      '<label class="pgsize">Rows<select data-pgsize="' + k + '">' + [10, 25, 50, 100].map(function (n) { return '<option value="' + n + '"' + (n === p.size ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></label>' +
+      '<div class="pgbtns">' + btn('pgfirst', '«', first, 'First page') + btn('pgprev', '‹', first, 'Previous page') +
+      '<span class="pgnum">' + p.page + ' / ' + info.pages + '</span>' +
+      btn('pgnext', '›', last, 'Next page') + btn('pgend', '»', last, 'Last page') + '</div></nav>';
+  }
+  function rowActs(key, id, editAct, delAct, lead) {
+    var b = '<div class="actbox">';
+    if (confirmDel === key) return b + '<button class="btn ghost small" data-act="cancelconfirm">Cancel</button><button class="btn danger small" data-act="' + delAct + '" data-id="' + id + '">Confirm delete</button></div>';
+    return b + (lead || '') + (editAct ? '<button class="btn ghost small" data-act="' + editAct + '" data-id="' + id + '">Edit</button>' : '') + '<button class="btn ghost small warnlink" data-act="' + delAct + '" data-id="' + id + '">Delete</button></div>';
+  }
+  function tile(l, v, note, cls) { return '<div class="stat"><div class="l">' + l + '</div><div class="v num ' + (cls || '') + '">' + v + '</div>' + (note ? '<div class="note">' + note + '</div>' : '') + '</div>'; }
+  function opts(arr, selVal, idKey) { return arr.map(function (x) { var v = idKey ? x.id : x, l = idKey ? x.name : x; return '<option value="' + esc(v) + '"' + (String(v) === String(selVal) ? ' selected' : '') + '>' + esc(l) + '</option>'; }).join(''); }
+  function catNames(extra) { var n = state.categories.map(function (c) { return c.name; }); if (extra && n.indexOf(extra) < 0) n.push(extra); return n; }
+  function emptyBanner() {
+    return state.cards.length ? '' : '<div class="banner"><div class="banner-ico">' + icon('spark') + '</div><div class="banner-t"><b>Welcome to your tracker</b><span>Add your first card, or load sample data to look around.</span></div><div class="btns"><button class="btn small primary" data-act="newcard">' + icon('plus') + 'Add card</button><button class="btn small ghost" data-act="demo">Load sample data</button></div></div>';
+  }
+  function dueText(days) { return days < 0 ? Math.abs(days) + (Math.abs(days) === 1 ? ' day late' : ' days late') : days === 0 ? 'Due today' : days + (days === 1 ? ' day left' : ' days left'); }
+
+  // A credit-card shaped visual. Finish is picked from the card id so it stays stable.
+  var FINISHES = ['obsidian', 'champagne', 'sapphire', 'emerald', 'bordeaux', 'graphite'];
+  function finishOf(c) { return FINISHES[(((c.id - 1) % FINISHES.length) + FINISHES.length) % FINISHES.length]; }
+  function cardVisual(c, compact) {
+    var bl = balance(c.id), u = c.limit ? bl / c.limit : 0;
+    return '<article class="ccard f-' + finishOf(c) + (compact ? ' compact' : '') + '">' +
+      '<div class="cc-top"><span class="cc-issuer">' + esc(c.issuer || 'Credit card') + '</span><span class="cc-util num">' + pct(u) + '</span></div>' +
+      '<span class="cc-chip" aria-hidden="true"></span>' +
+      '<div class="cc-num" aria-label="Card ending in ' + esc(c.last4 || 'unknown') + '">•••• •••• •••• ' + esc(c.last4 || '····') + '</div>' +
+      '<div class="cc-bottom"><div><span class="cc-k">' + esc(c.name) + '</span><span class="cc-v num">' + rp(bl) + '</span></div>' +
+      '<div class="cc-right"><span class="cc-k">Available</span><span class="cc-v small num">' + rp((c.limit || 0) - bl) + '</span></div></div>' +
+      '<div class="cc-bar" role="img" aria-label="Utilization ' + pct(u) + '"><i class="' + utilCls(u) + '" style="width:' + barW(u) + '%"></i></div>' +
+      '</article>';
+  }
+
+  /* ---------- Views ---------- */
+  function vDashboard() {
+    var t = totals(), h = emptyBanner();
+    // Utilization meter: one segment per card, sized by its balance against the combined limit.
+    var segs = t.limit ? state.cards.map(function (c) {
+      var w = Math.max(balance(c.id), 0) / t.limit * 100;
+      return w > 0 ? '<i class="seg f-' + finishOf(c) + '" style="width:' + Math.min(w, 100).toFixed(2) + '%"></i>' : '';
+    }).join('') : '';
+    var legend = state.cards.map(function (c) {
+      return '<li><i class="sw f-' + finishOf(c) + '"></i><span class="lg-n">' + esc(c.name) + '</span><span class="lg-v num">' + rp(balance(c.id)) + '</span></li>';
+    }).join('');
+    var next = state.statements.filter(function (b) { return billInfo(b).rem > 0; }).sort(function (a, b) { return a.dueDate < b.dueDate ? -1 : 1; })[0];
+    var side;
+    if (!state.cards.length) side = '<p class="eyebrow">Get started</p><p class="hn-t">Add a card to start tracking balances and due dates.</p><button class="btn accent" data-act="newcard">' + icon('plus') + 'Add your first card</button>';
+    else if (next) {
+      var ni = billInfo(next);
+      side = '<p class="eyebrow">Next payment</p><p class="hn-amt num">' + rp(ni.rem) + '</p><p class="hn-s">' + esc(cardName(next.cardId)) + ' · ' + dshow(next.dueDate) + '</p>' +
+        '<span class="pill ' + ni.cls + '">' + dueText(ni.days) + '</span><button class="btn accent" data-act="payopen" data-id="' + next.id + '">Record payment</button>';
+    } else side = '<p class="eyebrow">Next payment</p><p class="hn-t">All clear. No open statements.</p><button class="btn glass" data-act="newbill">' + icon('plus') + 'Add statement</button>';
+
+    h += '<section class="hero"><div class="hero-main">' +
+      '<div class="hero-top"><p class="eyebrow">Total balance</p><span class="hero-util ' + utilCls(t.util) + '">' + pct(t.util) + ' used</span></div>' +
+      '<p class="hero-amt num">' + rp(t.bal) + '</p>' +
+      '<p class="hero-sub"><span class="num">' + rp(t.avail) + '</span> available of <span class="num">' + rp(t.limit) + '</span></p>' +
+      '<div class="meter" role="img" aria-label="Credit utilization ' + pct(t.util) + '">' + segs + '</div>' +
+      (legend ? '<ul class="legend">' + legend + '</ul>' : '') +
+      '</div><aside class="hero-next">' + side + '</aside></section>';
+
+    h += '<div class="stats">' + tile('Spent this month', rp(t.spent), 'Purchases in ' + new Date().toLocaleDateString('en-GB', { month: 'long' })) + tile('Still owed', rp(t.owed), 'Across open statements') +
+      tile('Due within 5 days', String(t.soon), t.soon === 1 ? 'statement' : 'statements', t.soon ? 'warn' : '') + tile('Overdue', String(t.over), t.over === 1 ? 'statement' : 'statements', t.over ? 'bad' : '') + '</div>';
+
+    if (state.cards.length) {
+      h += '<section class="section"><div class="block-head"><h2>Your cards</h2><a class="textlink" href="#cards">Manage ' + icon('arrow') + '</a></div><div class="cardgrid">' +
+        state.cards.map(function (c) { return cardVisual(c); }).join('') + '</div></section>';
+    }
+
+    var open = state.statements.filter(function (b) { return billInfo(b).rem > 0; }).sort(function (a, b) { return a.dueDate < b.dueDate ? -1 : 1; });
+    h += '<div class="cols"><section class="panel padded"><div class="block-head"><h2>Upcoming payments</h2>' + (open.length ? '<a class="textlink" href="#billing">All statements ' + icon('arrow') + '</a>' : '') + '</div>';
+    if (!open.length) h += '<div class="empty"><p>Nothing currently due.</p></div>';
+    open.slice(0, 5).forEach(function (b) {
+      var i = billInfo(b);
+      h += '<div class="listrow"><div class="lr-main"><span class="lr-t">' + esc(cardName(b.cardId)) + '</span><span class="lr-s">Due ' + dshow(b.dueDate) + ' · ' + dueText(i.days) + '</span></div>' +
+        '<div class="lr-end"><span class="lr-amt num">' + rp(i.rem) + '</span><div class="btns"><span class="pill ' + i.cls + '">' + i.status + '</span><button class="btn small ghost" data-act="payopen" data-id="' + b.id + '">Pay</button></div></div></div>';
+    });
+    h += '</section><section class="panel padded"><div class="block-head"><h2>Spending by category</h2></div>';
+    var by = {}, max = 0;
+    state.transactions.forEach(function (x) { if (x.type === 'Purchase') by[x.cat] = (by[x.cat] || 0) + x.amount; else if (x.type === 'Refund') by[x.cat] = (by[x.cat] || 0) - x.amount; });
+    var list = Object.keys(by).map(function (k) { return [k, by[k]]; }).filter(function (p) { return p[1] > 0; }).sort(function (a, b) { return b[1] - a[1]; });
+    list.forEach(function (p) { if (p[1] > max) max = p[1]; });
+    if (!list.length) h += '<div class="empty"><p>Your spending breakdown appears here once you log purchases.</p></div>';
+    list.slice(0, 8).forEach(function (p) { h += '<div class="statrow"><span class="sr-k">' + esc(p[0]) + '</span><span class="num sr-v">' + rp(p[1]) + '</span><div class="bar"><i style="width:' + (p[1] / max * 100).toFixed(2) + '%"></i></div></div>'; });
+    h += '</section></div>';
+
+    if (state.transactions.length) {
+      h += '<section class="panel padded"><div class="block-head"><h2>Recent activity</h2><a class="textlink" href="#transactions">All transactions ' + icon('arrow') + '</a></div>';
+      state.transactions.slice(0, 6).forEach(function (x) {
+        var credit = x.type === 'Payment' || x.type === 'Refund';
+        h += '<div class="listrow"><span class="mono-av" aria-hidden="true">' + esc((x.desc || '?').charAt(0).toUpperCase()) + '</span><div class="lr-main"><span class="lr-t">' + esc(x.desc) + '</span><span class="lr-s">' + dshow(x.date) + ' · ' + esc(cardName(x.cardId)) + ' · ' + esc(x.cat) + '</span></div>' +
+          '<span class="lr-amt num' + (credit ? ' credit' : '') + '">' + (credit ? '−' : '') + rp(x.amount) + '</span></div>';
+      });
+      h += '</section>';
+    }
+    return h;
+  }
+
+  function vTransactions() {
+    if (!state.cards.length) return emptyBanner() + '<div class="panel"><div class="empty big"><p>Add a credit card before logging transactions.</p><button class="btn primary" data-act="newcard">' + icon('plus') + 'Add card</button></div></div>';
+    var tp = txPart();
+    return '<section class="panel txpanel">' +
+      '<div class="toolbar"><label class="search">' + icon('search') + '<span class="sr">Search</span><input id="f-q" type="search" placeholder="Search description, category or label" value="' + esc(filt.q) + '"></label>' +
+      '<label><span class="sr">Card</span><select id="f-card"><option value="">All cards</option>' + opts(state.cards, filt.card, true) + '</select></label>' +
+      labelFilterHtml() +
+      '<label><span class="sr">Payments</span><select id="f-pay">' + payOptions() + '</select></label></div>' +
+      '<div class="selbar" id="txsel">' + tp.sel + '</div>' +
+      '<div class="scroll"><table><thead id="txhead">' + tp.head + '</thead><tbody id="txbody">' + tp.rows + '</tbody></table></div>' +
+      '<div id="txpager">' + tp.pager + '</div></section>';
+  }
+
+  /* ---------- multi-label filter ---------- */
+  function labelFilterSummary() {
+    var fl = filt.labels, picked = state.labels.filter(function (l) { return fl.indexOf(l.id) >= 0; }), none = fl.indexOf('none') >= 0;
+    var n = picked.length + (none ? 1 : 0);
+    var text = !n ? 'All labels' : n === 1 ? (none ? 'No label' : picked[0].name) : n + ' labels' + (picked.length > 1 ? ' · ' + (filt.match === 'all' ? 'all' : 'any') : '');
+    var dots = picked.slice(0, 4).map(function (l) { return '<i style="--c:' + esc(l.color) + '"></i>'; }).join('');
+    return (dots ? '<span class="lf-dots" aria-hidden="true">' + dots + '</span>' : '') + '<span class="lf-text">' + esc(text) + '</span>';
+  }
+  function labelFilterHtml() {
+    var counts = {}, unl = 0;
+    state.transactions.forEach(function (t) { var ls = t.labels || []; if (!ls.length) unl++; ls.forEach(function (id) { counts[id] = (counts[id] || 0) + 1; }); });
+    var row = function (v, inner, cnt) {
+      return '<label class="lf-opt"><input type="checkbox" data-flbl="' + v + '"' + (filt.labels.indexOf(v) >= 0 ? ' checked' : '') + '>' + inner + '<span class="lf-cnt">' + cnt + '</span></label>';
+    };
+    var list = state.labels.map(function (l) { return row(l.id, chip(l), counts[l.id] || 0); }).join('');
+    var multi = filt.labels.filter(function (x) { return x !== 'none'; }).length > 1;
+    var seg = function (m, txt) { return '<button type="button" data-act="lfmatch" data-m="' + m + '" aria-pressed="' + (filt.match === m) + '"' + (multi ? '' : ' disabled') + '>' + txt + '</button>'; };
+    return '<div class="lf" id="lf">' +
+      '<button type="button" class="lf-btn' + (filt.labels.length ? ' on' : '') + '" id="lf-btn" data-act="lftoggle" aria-haspopup="true" aria-expanded="false" aria-controls="lf-pop"><span class="sr">Labels: </span><span id="lf-sum">' + labelFilterSummary() + '</span></button>' +
+      '<div class="lf-pop" id="lf-pop" role="group" aria-label="Filter by labels" hidden>' +
+        '<div class="lf-head"><span class="eyebrow">Match</span><div class="lf-seg" id="lf-seg">' + seg('any', 'Any') + seg('all', 'All') + '</div></div>' +
+        '<div class="lf-list">' + (list || '<p class="hint lf-empty">No labels yet. Create some in Settings.</p>') +
+          '<div class="lf-sep"></div>' + row('none', '<span class="lf-none">No label</span>', unl) + '</div>' +
+        '<div class="lf-foot"><button type="button" class="linkbtn" data-act="lfclear">Clear</button><button type="button" class="btn small primary" data-act="lfdone">Done</button></div>' +
+      '</div></div>';
+  }
+  function lfOpen(open, focusBtn) {
+    var pop = $('#lf-pop'), btn = $('#lf-btn'); if (!pop || !btn) return;
+    pop.hidden = !open; btn.setAttribute('aria-expanded', String(open));
+    if (open) { var f = pop.querySelector('input[type=checkbox]'); if (f) f.focus(); }
+    else if (focusBtn) btn.focus();
+  }
+  function lfSync() {
+    var multi = filt.labels.filter(function (x) { return x !== 'none'; }).length > 1;
+    var sum = $('#lf-sum'); if (sum) sum.innerHTML = labelFilterSummary();
+    var btn = $('#lf-btn'); if (btn) btn.classList.toggle('on', filt.labels.length > 0);
+    Array.prototype.forEach.call(document.querySelectorAll('#lf-seg button'), function (b) { b.disabled = !multi; b.setAttribute('aria-pressed', String(filt.match === b.dataset.m)); });
+    Array.prototype.forEach.call(document.querySelectorAll('#lf-pop [data-flbl]'), function (c) { var v = c.dataset.flbl; c.checked = filt.labels.indexOf(v === 'none' ? v : Number(v)) >= 0; });
+    pg.tx.page = 1; applyPage('tx');
+  }
+  function labelMatch(t) {
+    var fl = filt.labels; if (!fl.length) return true;
+    var tl = t.labels || [], ids = fl.filter(function (x) { return x !== 'none'; });
+    var has = function (id) { return tl.indexOf(id) >= 0; };
+    if (fl.indexOf('none') >= 0 && !tl.length) return true;
+    return ids.length > 0 && (filt.match === 'all' ? ids.every(has) : ids.some(has));
+  }
+
+  // Payments per card, oldest first (date, then id), used by the "Payments" filter.
+  function paymentsByCard() {
+    var by = {};
+    state.transactions.forEach(function (t) { if (t.type === 'Payment') (by[t.cardId] = by[t.cardId] || []).push(t); });
+    Object.keys(by).forEach(function (k) { by[k].sort(txAsc); });
+    return by;
+  }
+  function txAsc(a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id; }
+  // Returns a predicate for the Payments filter, or null when it is off.
+  //   'out'  -> purchases/fees/refunds after each card's latest payment (still outstanding)
+  //   'p<id>' -> the activity between that payment and the next payment on the same card
+  function payFilter() {
+    if (!filt.pay) return null;
+    var by = paymentsByCard();
+    if (filt.pay === 'out') {
+      return function (t) {
+        if (t.type === 'Payment') return false;
+        var list = by[t.cardId]; if (!list) return true;
+        return txAsc(list[list.length - 1], t) < 0;
+      };
+    }
+    var id = Number(filt.pay.slice(1)), start = state.transactions.find(function (t) { return t.id === id; });
+    if (!start) return null;
+    var list = by[start.cardId] || [], i = list.findIndex(function (p) { return p.id === id; }), next = list[i + 1];
+    return function (t) {
+      if (t.type === 'Payment' || t.cardId !== start.cardId) return false;
+      return txAsc(start, t) < 0 && (!next || txAsc(t, next) < 0);
+    };
+  }
+  function payOptions() {
+    var pays = state.transactions.filter(function (t) { return t.type === 'Payment'; }).sort(function (a, b) { return -txAsc(a, b); });
+    var h = '<option value=""' + (!filt.pay ? ' selected' : '') + '>All activity</option><option value="out"' + (filt.pay === 'out' ? ' selected' : '') + '>Outstanding (since last payment)</option>';
+    if (pays.length) {
+      h += '<optgroup label="After a specific payment">' + pays.map(function (p) {
+        var v = 'p' + p.id;
+        return '<option value="' + v + '"' + (filt.pay === v ? ' selected' : '') + '>' + esc(dshow(p.date) + ' · ' + cardName(p.cardId) + ' · ' + rp(p.amount)) + '</option>';
+      }).join('') + '</optgroup>';
+    }
+    return h;
+  }
+  function txFiltered() {
+    var q = filt.q.trim().toLowerCase(), pf = payFilter();
+    return state.transactions.filter(function (t) {
+      if (filt.card && String(t.cardId) !== String(filt.card)) return false;
+      if (pf && !pf(t)) return false;
+      if (!labelMatch(t)) return false;
+      if (!q) return true;
+      var names = (t.labels || []).map(function (id) { var l = labelOf(id); return l ? l.name : ''; }).join(' ');
+      return (t.desc + ' ' + t.cat + ' ' + names).toLowerCase().indexOf(q) >= 0;
+    });
+  }
+  function selHtml() {
+    var n = sel.size, left, matchIds = txView.matchIds;
+    if (!n && filt.pay) {
+      var byId = {}; state.transactions.forEach(function (t) { byId[t.id] = t; });
+      var net = matchIds.reduce(function (a, id) { return a + signedAmt(byId[id]); }, 0);
+      left = '<span class="muted">' + matchIds.length + ' transaction' + (matchIds.length === 1 ? '' : 's') + ' · net <b>' + rp(net) + '</b></span>';
+    } else if (!n) left = '<span class="muted">Select rows to label in bulk or export as PDF.</span>';
+    else {
+      left = '<b>' + n + ' selected</b>';
+      var pageAll = txView.pageIds.length && txView.pageIds.every(function (id) { return sel.has(id); });
+      if (pageAll && matchIds.length > txView.pageIds.length && !matchIds.every(function (id) { return sel.has(id); })) left += ' <button type="button" class="linkbtn" data-act="selmatch">Select all ' + matchIds.length + ' matching</button>';
+      left += ' <button type="button" class="linkbtn" data-act="selclear">Clear</button>';
+    }
+    var dis = n ? '' : ' disabled';
+    var lopts = state.labels.map(function (l) { return '<option value="' + l.id + '">' + esc(l.name) + '</option>'; }).join('');
+    return '<div class="selinfo" aria-live="polite">' + left + '</div><div class="selact">' +
+      '<select data-bulk="add" aria-label="Add a label to the selected transactions"' + dis + '><option value="">Add label…</option>' + lopts + '</select>' +
+      '<select data-bulk="remove" aria-label="Remove a label from the selected transactions"' + dis + '><option value="">Remove label…</option>' + lopts + '</select>' +
+      '<button type="button" class="btn small ghost" data-act="exportpdf"' + dis + '>' + icon('file') + 'Export PDF' + (n ? ' (' + n + ')' : '') + '</button></div>';
+  }
+  function txPart() {
+    var all = txFiltered(), list = sortList('tx', all, txSortVal), info = paged('tx', list);
+    txView.pageIds = info.items.map(function (t) { return t.id; });
+    txView.matchIds = list.map(function (t) { return t.id; });
+    var pageAll = txView.pageIds.length && txView.pageIds.every(function (id) { return sel.has(id); });
+    var pageSome = txView.pageIds.some(function (id) { return sel.has(id); });
+    var head = sortHead('tx', TX_COLS, '<th scope="col" class="chk"><input type="checkbox" id="selpage" aria-label="Select all rows on this page"' + (pageAll ? ' checked' : '') + (txView.pageIds.length ? '' : ' disabled') + '></th>', '<th scope="col"><span class="sr">Actions</span></th>');
+    if (!list.length) return { head: head, sel: selHtml(), rows: '<tr><td colspan="8" class="empty">No matching transactions.</td></tr>', pager: '', some: false };
+    var rows = info.items.map(function (t) {
+      var cls = t.type === 'Payment' ? 't-payment' : t.type === 'Refund' ? 't-refund' : t.type === 'Fee/Interest' ? 't-fee' : 't-purchase';
+      var credit = t.type === 'Payment' || t.type === 'Refund';
+      var on = sel.has(t.id);
+      return '<tr class="' + (on ? 'selected' : '') + '"><td class="chk"><input type="checkbox" data-sel="' + t.id + '" aria-label="Select ' + esc(t.desc) + '"' + (on ? ' checked' : '') + '></td>' +
+        '<td class="nowrap">' + dshow(t.date) + '</td><td class="muted nowrap">' + esc(cardName(t.cardId)) + '</td><td class="desc"><span class="d">' + esc(t.desc) + '</span>' + chipsFor(t) + '</td><td class="muted">' + esc(t.cat) + '</td><td><span class="type ' + cls + '">' + esc(t.type) + '</span></td><td class="num amt' + (credit ? ' credit' : '') + '">' + (credit ? '−' : '') + rp(t.amount) + '</td>' +
+        '<td class="acts">' + rowActs('tx' + t.id, t.id, 'edittx', 'deltx') + '</td></tr>';
+    }).join('');
+    return { head: head, sel: selHtml(), rows: rows, pager: pagerHtml('tx', info), some: pageSome && !pageAll };
+  }
+  function applyTx() {
+    var p = txPart();
+    $('#txhead').innerHTML = p.head; $('#txbody').innerHTML = p.rows; $('#txpager').innerHTML = p.pager; $('#txsel').innerHTML = p.sel;
+    var cb = $('#selpage'); if (cb) cb.indeterminate = p.some;
+  }
+  function syncPick() {
+    var box = $('#tx-labels'); if (!box) return;
+    var btns = box.querySelectorAll('.lblbtn'), n = box.querySelectorAll('[aria-pressed="true"]').length;
+    Array.prototype.forEach.call(btns, function (b) { b.disabled = n >= MAX_TX_LABELS && b.getAttribute('aria-pressed') !== 'true'; });
+  }
+  function exportPdf() {
+    if (!sel.size) { toast('Select at least one transaction first.'); return; }
+    var ids = sortList('tx', state.transactions, txSortVal).filter(function (t) { return sel.has(t.id); }).map(function (t) { return t.id; });
+    act(function () { return download('POST', '/api/export.pdf', { ids: ids }, 'transaksi-' + todayISO() + '.pdf'); },
+      'PDF ready: ' + ids.length + ' transaction' + (ids.length === 1 ? '' : 's'));
+  }
+
+  function vCards() {
+    var h = emptyBanner();
+    if (state.cards.length) h += '<div class="cardgrid">' + state.cards.map(function (c) { return cardVisual(c, true); }).join('') + '</div>';
+    h += '<section class="panel"><div class="scroll"><table><thead><tr><th scope="col">Card</th><th scope="col">Last 4</th><th scope="col" class="num">Limit</th><th scope="col">Closes / Due</th><th scope="col" class="num">Annual fee</th><th scope="col" class="num">Balance</th><th scope="col" class="num">Utilization</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>';
+    if (!state.cards.length) h += '<tr><td colspan="8" class="empty">No cards added yet.</td></tr>';
+    state.cards.forEach(function (c) {
+      var bl = balance(c.id), u = c.limit ? bl / c.limit : 0, n = state.transactions.filter(function (tx) { return tx.cardId === c.id; }).length;
+      h += '<tr><td><span class="strong">' + esc(c.name) + '</span><div class="muted small">' + esc(c.issuer) + '</div>' + (confirmDel === 'card' + c.id ? '<div class="warntext">Also deletes ' + n + ' transaction' + (n === 1 ? '' : 's') + ' and its statements.</div>' : '') + '</td><td class="mono">' + esc(c.last4 || '—') + '</td><td class="num">' + rp(c.limit) + '</td><td class="nowrap">Day ' + esc(c.closeDay || '—') + ' / Day ' + esc(c.dueDay || '—') + '</td><td class="num muted">' + rp(c.fee) + '</td><td class="num strong">' + rp(bl) + '</td>' +
+        '<td class="num"><span class="pill ' + utilCls(u) + '">' + pct(u) + '</span></td>' +
+        '<td class="acts">' + rowActs('card' + c.id, c.id, 'editcard', 'delcard') + '</td></tr>';
+    });
+    return h + '</tbody></table></div></section>';
+  }
+
+  function vBilling() {
+    if (!state.cards.length) return emptyBanner() + '<div class="panel"><div class="empty big"><p>Add a card first, then track monthly statements here.</p><button class="btn primary" data-act="newcard">' + icon('plus') + 'Add card</button></div></div>';
+    var bp = billPart();
+    return '<section class="panel">' +
+      '<div class="scroll"><table><thead id="billhead">' + bp.head + '</thead><tbody id="billbody">' + bp.rows + '</tbody></table></div>' +
+      '<div id="billpager">' + bp.pager + '</div></section>';
+  }
+  function billPart() {
+    var list = sortList('bill', state.statements, billSortVal), binfo = paged('bill', list), h = '';
+    var head = sortHead('bill', BILL_COLS, '', '<th scope="col"><span class="sr">Actions</span></th>');
+    if (!state.statements.length) h += '<tr><td colspan="9" class="empty">No statements recorded yet.</td></tr>';
+    binfo.items.forEach(function (b) {
+      var i = billInfo(b);
+      h += '<tr><td><span class="strong">' + esc(cardName(b.cardId)) + '</span></td><td class="nowrap">' + dshow(b.stmtDate) + '</td><td class="nowrap">' + dshow(b.dueDate) + (i.rem > 0 ? '<div class="muted small">' + dueText(i.days) + '</div>' : '') + '</td><td class="num">' + rp(b.stmtBal) + '</td><td class="num muted">' + rp(b.minDue) + '</td><td class="num">' + rp(b.paid) + (b.paidDate ? '<div class="muted small">' + dshow(b.paidDate) + '</div>' : '') + '</td><td class="num strong">' + rp(i.rem) + '</td><td><span class="pill ' + i.cls + '">' + i.status + '</span></td>' +
+        '<td class="acts">' + rowActs('bill' + b.id, b.id, null, 'delbill', i.rem > 0 ? '<button class="btn small primary" data-act="payopen" data-id="' + b.id + '">Record payment</button>' : '') + '</td></tr>';
+    });
+    return { head: head, rows: h, pager: pagerHtml('bill', binfo) };
+  }
+  function applyBill() { var p = billPart(); $('#billhead').innerHTML = p.head; $('#billbody').innerHTML = p.rows; $('#billpager').innerHTML = p.pager; }
+  function applyPage(k) { confirmDel = null; if (k === 'tx') applyTx(); else applyBill(); }
+
+  function vSettings() {
+    var h = '<div class="settings-grid">';
+    h += '<section class="panel padded settings"><div class="s-head"><h2>Categories</h2><p class="hint">Removing a category does not change existing transactions.</p></div><div class="chips">';
+    state.categories.forEach(function (c) { h += '<span class="chip">' + esc(c.name) + '<button type="button" data-act="delcat" data-id="' + c.id + '" aria-label="Remove ' + esc(c.name) + '">' + icon('x') + '</button></span>'; });
+    h += '</div><form class="inline-form" id="catform"><div class="grow"><label for="cat-name">New category</label><input id="cat-name" type="text" required maxlength="40" placeholder="e.g. Pets"></div><button class="btn primary" type="submit">Add</button></form></section>';
+
+    h += '<section class="panel padded settings"><div class="s-head"><h2>Labels</h2><p class="hint">Tag transactions with up to ' + MAX_TX_LABELS + ' color labels.</p></div><div class="lbllist">';
+    state.labels.forEach(function (l) {
+      var n = state.transactions.filter(function (t) { return (t.labels || []).indexOf(l.id) >= 0; }).length;
+      h += '<div class="lblrow">' + chip(l) + '<span class="muted small">' + n + ' transaction' + (n === 1 ? '' : 's') + '</span>' +
+        (confirmDel === 'lbl' + l.id ? '<span class="warntext">Removes it from ' + n + ' transaction' + (n === 1 ? '' : 's') + '.</span>' : '<span></span>') + rowActs('lbl' + l.id, l.id, null, 'dellbl') + '</div>';
+    });
+    if (!state.labels.length) h += '<p class="hint">No labels created yet.</p>';
+    h += '</div><form class="inline-form" id="lblform"><div class="grow"><label for="lbl-name">New label</label><input id="lbl-name" type="text" required maxlength="24" placeholder="e.g. Reimbursable"></div>' +
+      '<fieldset class="swatches"><legend>Color</legend>' + LABEL_COLORS.map(function (c, i) { return '<label class="swatch"><input type="radio" name="lblcolor" value="' + c[0] + '"' + (i === 0 ? ' checked' : '') + '><span class="dot" style="background:' + c[0] + '"></span><span class="sr">' + c[1] + '</span></label>'; }).join('') + '</fieldset>' +
+      '<button class="btn primary" type="submit">Add</button></form></section>';
+
+    h += '<section class="panel padded settings"><div class="s-head"><h2>Change PIN</h2><p class="hint">Changing your PIN signs you out on other devices.</p></div><form class="stack" id="pinform">' +
+      pinField('pin-cur', 'Current PIN', 'current-password') + pinField('pin-new', 'New PIN', 'new-password') + pinField('pin-new2', 'Confirm new PIN', 'new-password') +
+      '<div><button class="btn primary" type="submit">' + icon('lock') + 'Change PIN</button></div></form></section>';
+
+    h += '<section class="panel padded settings"><div class="s-head"><h2>Data &amp; backup</h2><p class="hint">Export your transactions as CSV, or reset your account.</p></div><div class="btns"><button class="btn ghost" type="button" data-act="exportcsv">' + icon('download') + 'Export transactions (CSV)</button>' +
+      (state.cards.length ? '' : '<button class="btn ghost" data-act="demo">Load sample data</button>') + '</div>' +
+      '<div class="danger-zone">' + (confirmDel === 'reset' ? '<span class="warntext">Deletes all cards, transactions and statements. This cannot be undone.</span><div class="btns"><button class="btn ghost" data-act="cancelconfirm">Cancel</button><button class="btn danger" data-act="reset">Confirm delete</button></div>' : '<span class="muted small">Permanently remove all cards, transactions and statements.</span><button class="btn ghost warnlink" data-act="reset">Delete all my data</button>') + '</div></section>';
+    return h + '</div>';
+  }
+
+  // 6-digit numeric PIN field; masked like a password but shows the number pad on phones.
+  function pinField(id, label, autocomplete) {
+    return '<div><label for="' + id + '">' + label + '</label><input id="' + id + '" class="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="' + autocomplete + '" title="6 digits" placeholder="••••••" required></div>';
+  }
+  function brandMark() { return '<span class="brand-mark" aria-hidden="true"><i></i></span>'; }
+  function brand() { return '<div class="brand">' + brandMark() + '<span class="brand-name">Kartu Kredit<span>Tracker</span></span></div>'; }
+  function authShell(inner) {
+    return '<div class="auth-wrap"><div class="auth-art" aria-hidden="true"><div class="art-card a1"></div><div class="art-card a2"></div><div class="art-copy"><p class="eyebrow">Private · Self-hosted</p><p class="art-title"><span>Every card, every statement,</span> <span>in one quiet place.</span></p></div></div>' +
+      '<div class="auth-pane"><div class="auth-top">' + brand() + themeBtn('compact') + '</div><div class="auth">' + inner + '</div><p class="auth-foot">' + icon('lock') + 'Your data stays on your own server.</p></div></div>';
+  }
+  function vLogin() {
+    var create = authStatus === 'create', migrate = authStatus === 'migrate';
+    var h = '<h1>' + (create ? 'Create your PIN' : migrate ? 'Choose your PIN' : 'Welcome back') + '</h1>' +
+      '<p class="hint">' + (create ? 'Choose a 6-digit PIN to protect your data.' : migrate ? 'Sign-in now uses a 6-digit PIN instead of a password. Set one to continue.' : 'Enter your 6-digit PIN to unlock.') + '</p>' +
+      '<form class="stack" id="authform">';
+    if (migrate) h += '<div><label for="a-cur">Old password</label><input id="a-cur" type="password" autocomplete="current-password" required maxlength="200"></div>';
+    if (create || migrate) h += pinField('a-pin', 'New PIN', 'new-password') + pinField('a-pin2', 'Confirm PIN', 'new-password');
+    else h += pinField('a-pin', 'PIN', 'current-password');
+    return authShell(h + '<button class="btn primary block" type="submit">' + (create || migrate ? 'Save PIN' : 'Unlock') + icon('arrow') + '</button></form>');
+  }
+  function vSetPin() {
+    return authShell('<h1>Choose your PIN</h1><p class="hint">Sign-in now uses a 6-digit PIN instead of a password. Set one to continue.</p>' +
+      '<form class="stack" id="pinform">' +
+      '<div><label for="pin-cur">Old password</label><input id="pin-cur" type="password" autocomplete="current-password" required maxlength="200"></div>' +
+      pinField('pin-new', 'New PIN', 'new-password') + pinField('pin-new2', 'Confirm PIN', 'new-password') +
+      '<button class="btn primary block" type="submit">Save PIN' + icon('arrow') + '</button></form>' +
+      '<button class="linkbtn center" type="button" data-act="logout">Sign out</button>');
+  }
+
+  /* ---------- Modal / bottom-sheet editors ---------- */
+  function closeSheet(noFocus) {
+    var layer = $('#layer');
+    if (layer) layer.innerHTML = '';
+    document.removeEventListener('keydown', onSheetKey);
+    document.body.classList.remove('locked');
+    if (!noFocus && opener && document.body.contains(opener)) opener.focus();
+    opener = null;
+  }
+  function onSheetKey(e) {
+    if (e.key === 'Escape') { closeSheet(); return; }
+    if (e.key !== 'Tab') return;
+    // Keep keyboard focus inside the dialog.
+    var sheet = $('.sheet'); if (!sheet) return;
+    var f = sheet.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea, a[href]');
+    if (!f.length) return;
+    var first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  }
+  function showSheet(title, html, firstInputSelector, fromEl) {
+    opener = fromEl || document.activeElement;
+    var layer = $('#layer');
+    if (!layer) return;
+    layer.innerHTML = '<div class="scrim" id="scrim"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title"><div class="sheet-head"><h2 id="sheet-title">' + title + '</h2><button type="button" class="iconbtn" data-act="closesheet" aria-label="Close">' + icon('x') + '</button></div>' + html + '</div></div>';
+    $('#scrim').addEventListener('mousedown', function (e) { if (e.target.id === 'scrim') closeSheet(); });
+    document.addEventListener('keydown', onSheetKey);
+    document.body.classList.add('locked');
+    var first = $(firstInputSelector);
+    if (first) first.focus();
+  }
+  function sheetActions(label, editId) {
+    return '<div class="actions"><button class="btn ghost" type="button" data-act="closesheet">Cancel</button><button class="btn primary" type="submit"' + (editId != null ? ' data-editid="' + editId + '"' : '') + '>' + label + '</button></div>';
+  }
+
+  function openTxSheet(id, fromEl) {
+    var e = id ? state.transactions.find(function (x) { return x.id === id; }) : null;
+    var d = e || { date: todayISO(), cardId: state.cards[0].id, desc: '', cat: state.categories.length ? state.categories[0].name : 'Other', type: 'Purchase', amount: '', labels: [] };
+    var picked = d.labels || [];
+    var html = '<form id="txform"><div class="fields">' +
+      '<div class="full"><label for="tx-amt">Amount (Rp)</label><input id="tx-amt" class="amount-in" type="number" min="0" step="1" inputmode="numeric" required placeholder="250000" value="' + esc(d.amount) + '"></div>' +
+      '<div class="full"><label for="tx-desc">Description</label><input id="tx-desc" type="text" required maxlength="200" placeholder="e.g. Superindo, Tokopedia" value="' + esc(d.desc) + '"></div>' +
+      '<div><label for="tx-date">Date</label><input id="tx-date" type="date" required value="' + esc(d.date) + '"></div>' +
+      '<div><label for="tx-card">Card</label><select id="tx-card">' + opts(state.cards, d.cardId, true) + '</select></div>' +
+      '<div><label for="tx-cat">Category</label><select id="tx-cat">' + opts(catNames(d.cat), d.cat) + '</select></div>' +
+      '<div><label for="tx-type">Type</label><select id="tx-type">' + opts(TYPES, d.type) + '</select></div>' +
+      '<div class="lblpick full" id="tx-labels" role="group" aria-label="Labels"><span class="lblpick-title">Labels <span class="muted">· up to ' + MAX_TX_LABELS + '</span></span><div class="lblpick-list">' +
+      (state.labels.length ? state.labels.map(function (l) { return '<button type="button" class="lblbtn" data-act="togglelbl" data-id="' + l.id + '" aria-pressed="' + (picked.indexOf(l.id) >= 0) + '" style="--c:' + esc(l.color) + '">' + esc(l.name) + '</button>'; }).join('') : '<span class="hint">No labels yet. Create some in Settings.</span>') + '</div></div>' +
+      '</div>' + sheetActions(e ? 'Save changes' : 'Add transaction', e ? e.id : null) + '</form>';
+    showSheet(e ? 'Edit transaction' : 'New transaction', html, e ? '#tx-desc' : '#tx-amt', fromEl);
+    syncPick();
+  }
+
+  function openCardSheet(id, fromEl) {
+    var e = id ? cardOf(id) : null;
+    var d = e || { name: '', issuer: '', last4: '', limit: '', closeDay: '', dueDay: '', fee: 0 };
+    var html = '<form id="cardform"><div class="fields">' +
+      '<div class="full"><label for="c-name">Card name</label><input id="c-name" type="text" required maxlength="120" placeholder="e.g. BCA Visa Everyday" value="' + esc(d.name) + '"></div>' +
+      '<div><label for="c-issuer">Issuer</label><input id="c-issuer" type="text" maxlength="120" placeholder="e.g. BCA" value="' + esc(d.issuer) + '"></div>' +
+      '<div><label for="c-last4">Last 4 digits</label><input id="c-last4" type="text" maxlength="4" inputmode="numeric" pattern="[0-9]{4}" placeholder="1234" value="' + esc(d.last4) + '"></div>' +
+      '<div class="full"><label for="c-limit">Credit limit (Rp)</label><input id="c-limit" type="number" min="0" required placeholder="50000000" value="' + esc(d.limit) + '"></div>' +
+      '<div><label for="c-close">Statement closing day</label><input id="c-close" type="number" min="1" max="31" placeholder="1–31" value="' + esc(d.closeDay == null ? '' : d.closeDay) + '"></div>' +
+      '<div><label for="c-due">Payment due day</label><input id="c-due" type="number" min="1" max="31" placeholder="1–31" value="' + esc(d.dueDay == null ? '' : d.dueDay) + '"></div>' +
+      '<div class="full"><label for="c-fee">Annual fee (Rp)</label><input id="c-fee" type="number" min="0" placeholder="0" value="' + esc(d.fee) + '"></div>' +
+      '</div>' + sheetActions(e ? 'Save changes' : 'Add card', e ? e.id : null) + '</form>';
+    showSheet(e ? 'Edit card' : 'New card', html, '#c-name', fromEl);
+  }
+
+  function openBillSheet(fromEl) {
+    var html = '<form id="billform"><div class="fields">' +
+      '<div class="full"><label for="b-card">Card</label><select id="b-card">' + opts(state.cards, state.cards[0].id, true) + '</select></div>' +
+      '<div><label for="b-stmt">Statement date</label><input id="b-stmt" type="date" required value="' + todayISO() + '"></div>' +
+      '<div><label for="b-due">Payment due date</label><input id="b-due" type="date" required value="' + addDays(20) + '"></div>' +
+      '<div><label for="b-bal">Statement balance (Rp)</label><input id="b-bal" type="number" min="0" step="1" required placeholder="3500000"></div>' +
+      '<div><label for="b-min">Minimum due (Rp)</label><input id="b-min" type="number" min="0" step="1" placeholder="175000"></div>' +
+      '</div>' + sheetActions('Add statement') + '</form>';
+    showSheet('New statement', html, '#b-bal', fromEl);
+  }
+
+  function openPaySheet(billId, fromEl) {
+    var b = state.statements.find(function (x) { return x.id === billId; });
+    if (!b) return;
+    var i = billInfo(b);
+    var def = b.minDue > b.paid && b.minDue < i.rem ? b.minDue - b.paid : i.rem;
+    var html = '<div class="paysum"><span>' + esc(cardName(b.cardId)) + '</span><span class="muted small">Remaining balance</span><b class="num">' + rp(i.rem) + '</b></div>' +
+      '<form class="payform" data-bill="' + b.id + '"><div class="fields">' +
+      '<div><label for="p-amt">Amount paid (Rp)</label><input id="p-amt" type="number" min="1" step="1" required value="' + def + '"></div>' +
+      '<div><label for="p-date">Payment date</label><input id="p-date" type="date" required value="' + todayISO() + '"></div>' +
+      '</div><p class="hint mt">This also records a Payment transaction, so the card balance updates automatically.</p>' +
+      sheetActions('Save payment') + '</form>';
+    showSheet('Record payment', html, '#p-amt', fromEl);
+  }
+
+  /* ---------- Render & routing ---------- */
+  function greeting() {
+    var hr = new Date().getHours();
+    return hr < 5 ? 'Good evening' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening';
+  }
+  var TITLES = { dashboard: 'Overview', transactions: 'Transactions', cards: 'Cards', billing: 'Statements', settings: 'Settings' };
+  function pageHead() {
+    var t = totals(), sub = '', action = '';
+    var n = function (x, one, many) { return x + ' ' + (x === 1 ? one : many); };
+    if (tab === 'dashboard') {
+      sub = greeting() + ' · ' + new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+      if (state.cards.length) action = '<button class="btn ghost" type="button" data-act="newbill">Add statement</button><button class="btn primary" type="button" data-act="newtx">' + icon('plus') + 'Add transaction</button>';
+    }
+    else if (tab === 'transactions') { sub = n(state.transactions.length, 'transaction', 'transactions'); if (state.cards.length) action = '<button class="btn primary" type="button" data-act="newtx">' + icon('plus') + 'Add transaction</button>'; }
+    else if (tab === 'cards') { sub = n(state.cards.length, 'card', 'cards') + ' · Total limit ' + rp(t.limit); action = '<button class="btn primary" type="button" data-act="newcard">' + icon('plus') + 'Add card</button>'; }
+    else if (tab === 'billing') { sub = n(state.statements.length, 'statement', 'statements') + ' · Still owed ' + rp(t.owed); if (state.cards.length) action = '<button class="btn primary" type="button" data-act="newbill">' + icon('plus') + 'Add statement</button>'; }
+    else sub = 'Categories, labels, security and data';
+    return '<header class="pagehead"><div><p class="sub">' + sub + '</p><h1>' + TITLES[tab] + '</h1></div>' + (action ? '<div class="head-actions">' + action + '</div>' : '') + '</header>';
+  }
+  function render() {
+    var root = $('#app');
+    function focusFirst(sel) { var f = $(sel); if (f) f.focus(); }
+    if (!state) { root.innerHTML = vLogin(); focusFirst('#a-cur, #a-pin'); return; }
+    if (state.user.needsPin) { root.innerHTML = vSetPin(); focusFirst('#pin-cur'); return; }
+    var openCount = state.statements.filter(function (b) { return billInfo(b).rem > 0; }).length;
+    var navItems = [['dashboard', 'Overview', null], ['transactions', 'Transactions', state.transactions.length], ['cards', 'Cards', state.cards.length], ['billing', 'Statements', openCount || null], ['settings', 'Settings', null]];
+    var link = function (t) { return '<a href="#' + t[0] + '"' + (t[0] === tab ? ' aria-current="page"' : '') + '>' + icon(t[0]) + '<span class="nl">' + t[1] + '</span>' + (t[2] != null ? '<span class="n">' + t[2] + '</span>' : '') + '</a>'; };
+    var body = tab === 'dashboard' ? vDashboard() : tab === 'transactions' ? vTransactions() : tab === 'cards' ? vCards() : tab === 'billing' ? vBilling() : vSettings();
+    root.innerHTML = '<div class="shell">' +
+      '<aside class="side"><a class="brand-link" href="#dashboard" aria-label="Kartu Kredit Tracker, overview">' + brand() + '</a>' +
+      '<nav class="navlist" aria-label="Sections">' + navItems.map(link).join('') + '</nav>' +
+      '<div class="tools">' + themeBtn('compact') + '<button class="iconbtn compact" type="button" data-act="logout" aria-label="Lock and sign out" title="Lock">' + icon('lock') + '</button></div></aside>' +
+      '<div class="content">' + pageHead() + '<main class="view">' + body + '</main></div>' +
+      '<nav class="bottom" aria-label="Sections">' + navItems.map(link).join('') + '</nav>' +
+      '<div id="layer"></div></div>';
+    if (tab === 'transactions') { var cb = $('#selpage'); if (cb) cb.indeterminate = txPart().some; }
+  }
+
+  function route() {
+    tab = parseTab();
+    confirmDel = null;
+    closeSheet(true);
+    render();
+    window.scrollTo(0, 0);
+  }
+  window.addEventListener('hashchange', route);
+
+  /* ---------- Events ---------- */
+  var val = function (id) { return $(id).value; };
+  var numv = function (id) { return Number($(id).value) || 0; };
+
+  document.addEventListener('submit', function (ev) {
+    var f = ev.target; ev.preventDefault();
+    if (f.id === 'authform') {
+      if (authStatus === 'pin') {
+        act(function () { return api('POST', '/api/auth/login', { pin: val('#a-pin') }).then(reload); }).then(function () { var p = $('#a-pin'); if (p && !state) { p.value = ''; p.focus(); } });
+      } else {
+        if (val('#a-pin') !== val('#a-pin2')) { toast('PINs do not match'); return; }
+        var sb = { pin: val('#a-pin') }; if (authStatus === 'migrate') sb.current = val('#a-cur');
+        act(function () { return api('POST', '/api/auth/setup', sb).then(function () { authStatus = 'pin'; return reload(); }); }, 'PIN saved');
+      }
+    } else if (f.id === 'txform') {
+      var body = {
+        date: val('#tx-date'), cardId: Number(val('#tx-card')), desc: val('#tx-desc'), cat: val('#tx-cat'), type: val('#tx-type'), amount: numv('#tx-amt'),
+        labels: Array.prototype.map.call(document.querySelectorAll('#tx-labels [aria-pressed="true"]'), function (b) { return Number(b.dataset.id); })
+      };
+      var btn = f.querySelector('[type="submit"]'), id = btn && btn.dataset.editid ? Number(btn.dataset.editid) : null;
+      act(function () { return api(id ? 'PUT' : 'POST', '/api/transactions' + (id ? '/' + id : ''), body).then(function (r) { closeSheet(); return reload().then(function () { revealTx(id || (r && r.id)); }); }); }, id ? 'Transaction updated' : 'Transaction added');
+    } else if (f.id === 'cardform') {
+      var cb = { name: val('#c-name'), issuer: val('#c-issuer'), last4: val('#c-last4'), limit: numv('#c-limit'), closeDay: val('#c-close'), dueDay: val('#c-due'), fee: numv('#c-fee') };
+      var cbtn = f.querySelector('[type="submit"]'), cid = cbtn && cbtn.dataset.editid ? Number(cbtn.dataset.editid) : null;
+      act(function () { return api(cid ? 'PUT' : 'POST', '/api/cards' + (cid ? '/' + cid : ''), cb).then(function () { closeSheet(); return reload(); }); }, cid ? 'Card updated' : 'Card added');
+    } else if (f.id === 'billform') {
+      var bb = { cardId: Number(val('#b-card')), stmtDate: val('#b-stmt'), dueDate: val('#b-due'), stmtBal: numv('#b-bal'), minDue: numv('#b-min') };
+      if (bb.dueDate < bb.stmtDate) { toast('The due date cannot be before the statement date'); return; }
+      act(function () { return api('POST', '/api/statements', bb).then(function () { closeSheet(); return reload(); }); }, 'Statement added');
+    } else if (f.classList.contains('payform')) {
+      var sid = f.dataset.bill, pb = { amount: numv('#p-amt'), date: val('#p-date') };
+      act(function () { return api('POST', '/api/statements/' + sid + '/pay', pb).then(function () { closeSheet(); return reload(); }); }, 'Payment recorded');
+    } else if (f.id === 'catform') {
+      act(function () { return api('POST', '/api/categories', { name: val('#cat-name') }).then(reload); }, 'Category added');
+    } else if (f.id === 'lblform') {
+      var chosen = f.querySelector('input[name=lblcolor]:checked');
+      act(function () { return api('POST', '/api/labels', { name: val('#lbl-name'), color: chosen ? chosen.value : LABEL_COLORS[0][0] }).then(reload); }, 'Label added');
+    } else if (f.id === 'pinform') {
+      if (val('#pin-new') !== val('#pin-new2')) { toast('New PINs do not match'); return; }
+      var first = state.user.needsPin;
+      act(function () { return api('POST', '/api/auth/pin', { current: val('#pin-cur'), next: val('#pin-new') }).then(function () { f.reset(); if (first) return reload(); }); }, first ? 'PIN saved' : 'PIN changed');
+    }
+  });
+
+  document.addEventListener('input', function (ev) { if (ev.target.id === 'f-q') { filt.q = ev.target.value; pg.tx.page = 1; applyPage('tx'); } });
+  // Unlock as soon as six digits are typed, matching the companion app.
+  document.addEventListener('input', function (ev) {
+    var t = ev.target;
+    if (t.id === 'a-pin' && authStatus === 'pin' && !busy && /^\d{6}$/.test(t.value) && t.form) t.form.requestSubmit();
+  });
+  document.addEventListener('change', function (ev) {
+    var t = ev.target;
+    if (t.id === 'f-card') { filt.card = t.value; pg.tx.page = 1; applyPage('tx'); }
+    else if (t.id === 'f-pay') { filt.pay = t.value; pg.tx.page = 1; applyPage('tx'); }
+    else if (t.dataset && t.dataset.flbl) {
+      var fv = t.dataset.flbl === 'none' ? 'none' : Number(t.dataset.flbl);
+      filt.labels = filt.labels.filter(function (x) { return x !== fv; }); if (t.checked) filt.labels.push(fv);
+      lfSync();
+    }
+    else if (t.dataset && t.dataset.sel) {
+      var rid = Number(t.dataset.sel); if (t.checked) sel.add(rid); else sel.delete(rid);
+      var tr = t.closest('tr'); if (tr) tr.classList.toggle('selected', t.checked);
+      $('#txsel').innerHTML = selHtml();
+      var pc = $('#selpage'); if (pc) { var allOn = txView.pageIds.every(function (x) { return sel.has(x); }); pc.checked = allOn; pc.indeterminate = !allOn && txView.pageIds.some(function (x) { return sel.has(x); }); }
+    }
+    else if (t.id === 'selpage') {
+      txView.pageIds.forEach(function (x) { if (t.checked) sel.add(x); else sel.delete(x); });
+      applyTx(); var pc2 = $('#selpage'); if (pc2) pc2.focus();
+    }
+    else if (t.dataset && t.dataset.bulk) {
+      var lid = Number(t.value), mode = t.dataset.bulk; t.value = '';
+      if (!lid || !sel.size) return;
+      var payload = { ids: Array.from(sel) }; payload[mode] = [lid];
+      act(function () {
+        return api('POST', '/api/transactions/labels', payload).then(function (r) {
+          return reload().then(function () {
+            var msg = (mode === 'add' ? 'Label added to ' : 'Label removed from ') + r.updated + ' transaction' + (r.updated === 1 ? '' : 's');
+            if (r.skipped) msg += '. ' + r.skipped + ' skipped (already ' + MAX_TX_LABELS + ' labels)';
+            toast(msg, !r.skipped);
+          });
+        });
+      });
+    }
+    else if (t.dataset && t.dataset.pgsize) { var k = t.dataset.pgsize; pg[k].size = Number(t.value) || 25; pg[k].page = 1; saveSize(k, pg[k].size); applyPage(k); }
+  });
+
+  function twoStep(key, fn, okMsg) {
+    if (confirmDel === key) { confirmDel = null; act(fn, okMsg); } else { confirmDel = key; render(); }
+  }
+  document.addEventListener('click', function (ev) {
+    var lfPop = $('#lf-pop');
+    if (lfPop && !lfPop.hidden && !ev.target.closest('#lf')) lfOpen(false);
+    var el = ev.target.closest('[data-act]'); if (!el) return;
+    var a = el.dataset.act, id = Number(el.dataset.id);
+    if (a === 'lftoggle') { lfOpen($('#lf-pop').hidden); return; }
+    if (a === 'lfdone') { lfOpen(false, true); return; }
+    if (a === 'lfclear') { filt.labels = []; filt.match = 'any'; lfSync(); return; }
+    if (a === 'lfmatch') { filt.match = el.dataset.m; lfSync(); return; }
+    if (['deltx', 'delcard', 'delbill', 'dellbl', 'reset'].indexOf(a) < 0 && confirmDel) confirmDel = null;
+    if (a === 'closesheet') closeSheet();
+    else if (a === 'theme') { theme = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]; try { localStorage.setItem('kk-theme', theme); } catch (e) {} applyTheme(); render(); var tb = $('[data-act="theme"]'); if (tb) tb.focus(); }
+    else if (a === 'newtx') openTxSheet(null, el);
+    else if (a === 'edittx') openTxSheet(id, el);
+    else if (a === 'newcard') openCardSheet(null, el);
+    else if (a === 'editcard') openCardSheet(id, el);
+    else if (a === 'newbill') openBillSheet(el);
+    else if (a === 'payopen') openPaySheet(id, el);
+    else if (a === 'pgprev' || a === 'pgnext' || a === 'pgfirst' || a === 'pgend') {
+      var k = el.dataset.k, p = pg[k];
+      p.page = a === 'pgfirst' ? 1 : a === 'pgend' ? 1e9 : p.page + (a === 'pgnext' ? 1 : -1);
+      applyPage(k);
+      var tbl = $(k === 'tx' ? '#txbody' : '#billbody'); if (tbl) tbl.closest('.scroll').scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }
+    else if (a === 'sort') {
+      var sk = el.dataset.k, col = el.dataset.col, st = sortSt[sk];
+      if (st.key === col) st.dir = st.dir === 'asc' ? 'desc' : 'asc'; else { st.key = col; st.dir = DESC_FIRST[col] ? 'desc' : 'asc'; }
+      pg[sk].page = 1; applyPage(sk);
+      var sb = $('#' + sk + 'head [data-col="' + col + '"]'); if (sb) sb.focus();
+    }
+    else if (a === 'togglelbl') { el.setAttribute('aria-pressed', el.getAttribute('aria-pressed') === 'true' ? 'false' : 'true'); syncPick(); }
+    else if (a === 'selmatch') { txView.matchIds.forEach(function (x) { sel.add(x); }); applyTx(); }
+    else if (a === 'selclear') { sel.clear(); applyTx(); }
+    else if (a === 'exportpdf') exportPdf();
+    else if (a === 'exportcsv') act(function () { return download('GET', '/api/export.csv', undefined, 'transaksi-kartu-kredit.csv'); });
+    else if (a === 'dellbl') twoStep('lbl' + id, function () { return api('DELETE', '/api/labels/' + id).then(reload); }, 'Label deleted');
+    else if (a === 'cancelconfirm') { render(); }
+    else if (a === 'logout') { act(function () { return api('POST', '/api/auth/logout').then(function () { authStatus = 'pin'; signedOut(); }); }); }
+    else if (a === 'demo') act(function () { return api('POST', '/api/demo').then(reload); }, 'Sample data loaded');
+    else if (a === 'deltx') twoStep('tx' + id, function () { return api('DELETE', '/api/transactions/' + id).then(reload); }, 'Transaction deleted');
+    else if (a === 'delcard') twoStep('card' + id, function () { return api('DELETE', '/api/cards/' + id).then(reload); }, 'Card deleted');
+    else if (a === 'delbill') twoStep('bill' + id, function () { return api('DELETE', '/api/statements/' + id).then(reload); }, 'Statement deleted');
+    else if (a === 'delcat') act(function () { return api('DELETE', '/api/categories/' + id).then(reload); }, 'Category removed');
+    else if (a === 'reset') twoStep('reset', function () { return api('POST', '/api/reset').then(reload); }, 'All data deleted');
+  });
+
+  document.addEventListener('keydown', function (e) {
+    var pop = $('#lf-pop');
+    if (e.key === 'Escape' && pop && !pop.hidden) { e.stopPropagation(); lfOpen(false, true); }
+  });
+
+  fetch('/api/config').then(function (r) { return r.json(); }).then(function (c) { authStatus = c.auth || 'pin'; }).catch(function () {})
+    .then(function () { return api('GET', '/api/data'); })
+    .then(function (d) { state = d; route(); })
+    .catch(function () { if (!state) render(); });
+})();

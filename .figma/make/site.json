@@ -1,0 +1,10 @@
+{
+  "description": "Manage transactions efficiently by selecting and applying multiple labels at once for clearer organization and faster categorization.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

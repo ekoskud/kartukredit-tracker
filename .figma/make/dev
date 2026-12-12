@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# server.js reads PORT and HOST from the environment.
+export HOST=0.0.0.0
+exec node --watch server.js

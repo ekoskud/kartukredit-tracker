@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Project has no npm dependencies; this validates the lockfile and is a fast no-op.
+exec npm ci --no-audit --no-fund
