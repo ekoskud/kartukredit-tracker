@@ -2,7 +2,7 @@
   'use strict';
   var TYPES = ['Purchase', 'Payment', 'Refund', 'Fee/Interest'];
   var TABS = ['dashboard', 'transactions', 'cards', 'billing', 'settings'];
-  var state = null, tab = parseTab(), authStatus = 'pin';
+  var state = null, tab = parseTab(), authStatus = 'pin', hubUrl = '';
   var pg = { tx: { page: 1, size: loadSize('tx') }, bill: { page: 1, size: loadSize('bill') } };
   function loadSize(k) { try { var n = Number(localStorage.getItem('kk-size-' + k)); return [10, 25, 50, 100].indexOf(n) >= 0 ? n : 25; } catch (e) { return 25; } }
   function saveSize(k, n) { try { localStorage.setItem('kk-size-' + k, String(n)); } catch (e) {} }
@@ -45,7 +45,8 @@
     lock: '<rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/>',
     check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
     alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/>',
-    spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="2.5"/>'
+    spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="2.5"/>',
+    hub: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>'
   };
   function icon(n, cls) { return '<svg class="ico' + (cls ? ' ' + cls : '') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[n] || '') + '</svg>'; }
 
@@ -63,6 +64,11 @@
     return '<button type="button" class="iconbtn ' + (cls || '') + '" data-act="theme" aria-label="Theme: ' + name + '. Switch to ' + next + '" title="Theme: ' + name + '">' + icon(theme === 'system' ? 'system' : theme === 'light' ? 'sun' : 'moon') + '<span class="iconbtn-l">' + name + ' theme</span></button>';
   }
 
+  // Optional link back to the hub dashboard (server HUB_URL); hidden when not configured.
+  function hubLink() {
+    return hubUrl ? '<a class="iconbtn hublink" href="' + esc(hubUrl) + '" title="Back to dashboard">' + icon('hub') + '<span class="iconbtn-l">Dashboard</span></a>' : '';
+  }
+
   function toast(msg, ok) {
     var old = $('.toast'); if (old) old.remove();
     var t = document.createElement('div'); t.className = 'toast' + (ok ? ' ok' : ' err'); t.setAttribute('role', ok ? 'status' : 'alert');
@@ -71,10 +77,12 @@
   }
 
   /* ---------- API ---------- */
+  // Relative URL so the app also works when served under a path prefix (e.g. /kartu/).
+  function apiUrl(path) { return path.charAt(0) === '/' ? path.slice(1) : path; }
   function api(method, path, body) {
     var opts = { method: method, headers: { 'X-Requested-With': 'fetch' }, credentials: 'same-origin' };
     if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
-    return fetch(path, opts).then(function (r) {
+    return fetch(apiUrl(path), opts).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
         if (r.status === 401 && path !== '/api/auth/login' && path !== '/api/auth/setup') { signedOut(); }
         if (!r.ok) throw new Error(j.error || 'Request failed');
@@ -86,7 +94,7 @@
   function download(method, path, body, fallbackName) {
     var opts = { method: method, credentials: 'same-origin', headers: { 'X-Requested-With': 'fetch' } };
     if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
-    return fetch(path, opts).then(function (r) {
+    return fetch(apiUrl(path), opts).then(function (r) {
       if (r.status === 401) signedOut();
       if (!r.ok) return r.json().catch(function () { return {}; }).then(function (j) { throw new Error(j.error || 'Download failed'); });
       var cd = r.headers.get('Content-Disposition') || '', m = cd.match(/filename="([^"]+)"/);
@@ -532,7 +540,7 @@
   function brand() { return '<div class="brand">' + brandMark() + '<span class="brand-name">Kartu Kredit<span>Tracker</span></span></div>'; }
   function authShell(inner) {
     return '<div class="auth-wrap"><div class="auth-art" aria-hidden="true"><div class="art-card a1"></div><div class="art-card a2"></div><div class="art-copy"><p class="eyebrow">Private · Self-hosted</p><p class="art-title"><span>Every card, every statement,</span> <span>in one quiet place.</span></p></div></div>' +
-      '<div class="auth-pane"><div class="auth-top">' + brand() + themeBtn('compact') + '</div><div class="auth">' + inner + '</div><p class="auth-foot">' + icon('lock') + 'Your data stays on your own server.</p></div></div>';
+      '<div class="auth-pane"><div class="auth-top">' + brand() + (hubUrl ? '<div class="top-acts">' + hubLink() + themeBtn('compact') + '</div>' : themeBtn('compact')) + '</div><div class="auth">' + inner + '</div><p class="auth-foot">' + icon('lock') + 'Your data stays on your own server.</p></div></div>';
   }
   function vLogin() {
     var create = authStatus === 'create', migrate = authStatus === 'migrate';
@@ -677,7 +685,7 @@
     root.innerHTML = '<div class="shell">' +
       '<aside class="side"><a class="brand-link" href="#dashboard" aria-label="Kartu Kredit Tracker, overview">' + brand() + '</a>' +
       '<nav class="navlist" aria-label="Sections">' + navItems.map(link).join('') + '</nav>' +
-      '<div class="tools">' + themeBtn('compact') + '<button class="iconbtn compact" type="button" data-act="logout" aria-label="Lock and sign out" title="Lock">' + icon('lock') + '</button></div></aside>' +
+      '<div class="tools">' + hubLink() + themeBtn('compact') + '<button class="iconbtn compact" type="button" data-act="logout" aria-label="Lock and sign out" title="Lock">' + icon('lock') + '</button></div></aside>' +
       '<div class="content">' + pageHead() + '<main class="view">' + body + '</main></div>' +
       '<nav class="bottom" aria-label="Sections">' + navItems.map(link).join('') + '</nav>' +
       '<div id="layer"></div></div>';
@@ -833,7 +841,7 @@
     if (e.key === 'Escape' && pop && !pop.hidden) { e.stopPropagation(); lfOpen(false, true); }
   });
 
-  fetch('/api/config').then(function (r) { return r.json(); }).then(function (c) { authStatus = c.auth || 'pin'; }).catch(function () {})
+  fetch(apiUrl('/api/config')).then(function (r) { return r.json(); }).then(function (c) { authStatus = c.auth || 'pin'; hubUrl = c.hubUrl || ''; }).catch(function () {})
     .then(function () { return api('GET', '/api/data'); })
     .then(function (d) { state = d; route(); })
     .catch(function () { if (!state) render(); });

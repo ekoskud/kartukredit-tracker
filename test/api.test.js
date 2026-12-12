@@ -27,6 +27,7 @@ function rawStatus(base, p, host, { method = 'GET', headers = {}, body } = {}) {
   assert.equal((await call('GET', '/api/data')).status, 401);
   // first run: no PIN yet, so the app asks to create one
   assert.equal((await call('GET', '/api/config')).json.auth, 'create');
+  assert.equal((await call('GET', '/api/config')).json.hubUrl, undefined); // no hub link unless HUB_URL is set
   assert.equal((await call('POST', '/api/auth/login', { pin: '482915' })).status, 409);
   assert.equal((await call('POST', '/api/auth/setup', { pin: '1234' })).status, 400);
   assert.equal((await call('POST', '/api/auth/setup', { pin: '12345a' })).status, 400);

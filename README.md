@@ -44,8 +44,12 @@ On first sign-in you can click **Load sample data** to look around, then **Setti
 | `DB_PATH` | `./data/tracker.db` | Location of the SQLite database file |
 | `COOKIE_SECURE` | `0` | Set to `1` when serving over HTTPS |
 | `TRUST_PROXY` | `0` | Set to `1` behind one reverse proxy so PIN attempt limits use the real client address (`X-Forwarded-For`) |
+| `ALLOWED_HOSTS` | _(empty)_ | Comma-separated extra host names the app answers to, e.g. `my.example.com`. Only `localhost`, `127.0.0.1` and `[::1]` are allowed by default; **required** for any other domain or IP (otherwise requests get `421 Unknown host`) |
+| `HUB_URL` | _(unset)_ | Optional "Dashboard" link back to a hub page, shown in the sidebar, the phone top bar and the sign-in screen. A path such as `/` or an `http(s)://` URL. Unset hides the link |
 
 Example: `PORT=8080 HOST=0.0.0.0 node server.js`
+
+When opening the app from another device or a domain, add that host name to `ALLOWED_HOSTS`, e.g. `HOST=0.0.0.0 ALLOWED_HOSTS=192.168.1.20 node server.js`.
 
 ## Your data
 
@@ -59,6 +63,26 @@ Sign-in uses a 6-digit PIN only. The PIN is stored as a salted scrypt hash, and 
 attempts are capped at 5 per address and 20 overall every 15 minutes. Sessions use HttpOnly cookies,
 and all database queries are parameterized. Set your PIN right after the first start: until a PIN exists,
 whoever opens the app first can create it.
+
+Set `ALLOWED_HOSTS` to your domain. The proxy must pass the original `Host` header through (Caddy and nginx `proxy_set_header Host $host` do),
+because write requests are only accepted when their `Origin` matches that host.
+
+### Running under a path prefix
+
+All browser URLs (assets and API calls) are relative, so the app also works under a sub-path such as
+`https://example.com/kartu/`, as long as the proxy **strips the prefix** before forwarding and the page is opened with
+a trailing slash. Caddy example:
+
+```
+example.com {
+  redir /kartu /kartu/ 308
+  handle_path /kartu/* {
+    reverse_proxy 127.0.0.1:4000
+  }
+}
+```
+
+with `ALLOWED_HOSTS=example.com TRUST_PROXY=1 COOKIE_SECURE=1`, plus `HUB_URL=/` to show a link back to the page at the root.
 
 ## Tests
 

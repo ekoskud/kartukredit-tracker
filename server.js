@@ -26,6 +26,16 @@ const ALLOWED_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]',
   ...(process.env.ALLOWED_HOSTS || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean)]);
 // Set TRUST_PROXY=1 when running behind one reverse proxy so login throttling sees real client addresses.
 const TRUST_PROXY = process.env.TRUST_PROXY === '1';
+// Optional "back to dashboard" link target (e.g. / when this app runs under a hub at /kartu/).
+// Only same-site paths and http(s) URLs are accepted; anything else is ignored.
+const HUB_URL = (() => {
+  const v = (process.env.HUB_URL || '').trim();
+  if (!v) return '';
+  if (v.startsWith('/') && !v.startsWith('//')) return v;
+  try { if (/^https?:$/.test(new URL(v).protocol)) return v; } catch { /* invalid */ }
+  console.warn('Ignoring HUB_URL: use a path starting with / or an http(s) URL.');
+  return '';
+})();
 const SESSION_DAYS = 30;
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
@@ -346,7 +356,7 @@ async function handleApi(req, res, url) {
 
   if (method === 'GET' && p === '/api/health') return sendJson(res, 200, { ok: true });
 
-  if (method === 'GET' && p === '/api/config') return sendJson(res, 200, { auth: authStatus() });
+  if (method === 'GET' && p === '/api/config') return sendJson(res, 200, { auth: authStatus(), ...(HUB_URL ? { hubUrl: HUB_URL } : {}) });
 
   if (p === '/api/auth/setup' && method === 'POST') {
     const b = await readBody(req);
@@ -609,7 +619,7 @@ async function handleApi(req, res, url) {
 }
 
 /* ---------------- static files ---------------- */
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.woff2': 'font/woff2' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
 function serveStatic(req, res, url) {
   let rel;
   try { rel = decodeURIComponent(url.pathname); } catch { res.writeHead(400); return res.end('Bad request'); }
