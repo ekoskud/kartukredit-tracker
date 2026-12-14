@@ -86,6 +86,9 @@ Shared by every app in the suite (hub, Balance Sheet, Kartu Kredit, Garasi). Kee
 | Remove | Hapus |
 | Search | Cari |
 | Clear search | Hapus pencarian |
+| Clear (selection / filter) | Bersihkan |
+| Done | Selesai |
+| Actions | Aksi |
 | Sort | Urutkan |
 | Filter | Filter |
 | View all | Lihat semua |
@@ -154,3 +157,22 @@ Shared by every app in the suite (hub, Balance Sheet, Kartu Kredit, Garasi). Kee
 | Spent this month | Pengeluaran bulan ini |
 | Page / Next page / Previous page | Halaman / Halaman berikutnya / Halaman sebelumnya |
 | Rows per page | Baris per halaman |
+| Rows | Baris |
+| Statement closing day | Tanggal cetak tagihan |
+| Annual fee | Iuran tahunan |
+| Issuer | Penerbit |
+| Utilization | Pemakaian |
+| Upcoming | Mendatang |
+| Min paid | Min. dibayar |
+| Outstanding | Belum dibayar |
+| Cash & bank | Kas & bank |
+| You own / You owe | Milik Anda / Utang Anda |
+| Acquired date | Tanggal perolehan |
+| Estimated value | Perkiraan nilai |
+| Amount owed | Jumlah utang |
+| Savings / Checking / Time deposit / Cash | Tabungan / Giro / Deposito / Tunai |
+| Mortgage / Car loan / Personal loan / Pay later | KPR / Kredit kendaraan / Pinjaman pribadi / Paylater |
+| Stored on this device only. | Hanya disimpan di perangkat ini. |
+| Appearance | Tampilan |
+| Hide amounts | Sembunyikan nominal |
+| e.g. … | mis. … |

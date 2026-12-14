@@ -38,12 +38,14 @@
     return fill(s, vars);
   }
   // Server messages stay English in the API; known ones are mapped here. A rule is [exact string or RegExp, template],
-  // where a RegExp template may use "$1".. for captured groups.
+  // where a RegExp template is either a string using "$1".. for captured groups or a function(match, ...groups).
   function srv(msg) {
     var m = String(msg == null ? '' : msg), rules = server[lang] || [];
     for (var i = 0; i < rules.length; i++) {
-      var r = rules[i][0];
-      if (typeof r === 'string' ? r === m : r.test(m)) return typeof r === 'string' ? rules[i][1] : m.replace(r, rules[i][1]);
+      var r = rules[i][0], to = rules[i][1];
+      if (typeof r === 'string') { if (r === m) return to; continue; }
+      var g = m.match(r);
+      if (g) return typeof to === 'function' ? to.apply(null, g) : m.replace(r, to);
     }
     return m;
   }
