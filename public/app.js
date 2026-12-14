@@ -291,7 +291,7 @@
     if (!open.length) h += '<div class="empty"><p>' + t('dash.nothingDue') + '</p></div>';
     open.slice(0, 5).forEach(function (b) {
       var i = billInfo(b);
-      h += '<div class="listrow"><div class="lr-main"><span class="lr-t">' + esc(cardName(b.cardId)) + '</span><span class="lr-s">' + t('dash.dueOn', { date: dshow(b.dueDate) }) + ' · ' + dueText(i.days) + '</span></div>' +
+      h += '<div class="listrow due-row"><div class="lr-main"><span class="lr-t">' + esc(cardName(b.cardId)) + '</span><span class="lr-s">' + t('dash.dueOn', { date: dshow(b.dueDate) }) + ' · ' + dueText(i.days) + '</span></div>' +
         '<div class="lr-end"><span class="lr-amt num">' + rp(i.rem) + '</span><div class="btns"><span class="pill ' + i.cls + '">' + statusText(i.status) + '</span><button class="btn small ghost" data-act="payopen" data-id="' + b.id + '">' + t('act.pay') + '</button></div></div></div>';
     });
     h += '</section><section class="panel padded"><div class="block-head"><h2>' + t('dash.byCategory') + '</h2></div>';
@@ -501,7 +501,7 @@
     if (!state.cards.length) return emptyBanner() + '<div class="panel"><div class="empty big"><p>' + t('bill.needCard') + '</p><button class="btn primary" data-act="newcard">' + icon('plus') + t('act.addCard') + '</button></div></div>';
     var bp = billPart();
     return '<section class="panel">' +
-      '<div class="scroll"><table><thead id="billhead">' + bp.head + '</thead><tbody id="billbody">' + bp.rows + '</tbody></table></div>' +
+      '<div class="scroll"><table class="bill-table"><thead id="billhead">' + bp.head + '</thead><tbody id="billbody">' + bp.rows + '</tbody></table></div>' +
       '<div id="billpager">' + bp.pager + '</div></section>';
   }
   function billPart() {
@@ -510,7 +510,7 @@
     if (!state.statements.length) h += '<tr><td colspan="9" class="empty">' + t('bill.none') + '</td></tr>';
     binfo.items.forEach(function (b) {
       var i = billInfo(b);
-      h += '<tr><td><span class="strong">' + esc(cardName(b.cardId)) + '</span></td><td class="nowrap">' + dshow(b.stmtDate) + '</td><td class="nowrap">' + dshow(b.dueDate) + (i.rem > 0 ? '<div class="muted small">' + dueText(i.days) + '</div>' : '') + '</td><td class="num">' + rp(b.stmtBal) + '</td><td class="num muted">' + rp(b.minDue) + '</td><td class="num">' + rp(b.paid) + (b.paidDate ? '<div class="muted small">' + dshow(b.paidDate) + '</div>' : '') + '</td><td class="num strong">' + rp(i.rem) + '</td><td><span class="pill ' + i.cls + '">' + statusText(i.status) + '</span></td>' +
+      h += '<tr><td class="nowrap"><span class="strong">' + esc(cardName(b.cardId)) + '</span></td><td class="nowrap">' + dshow(b.stmtDate) + '</td><td class="nowrap">' + dshow(b.dueDate) + (i.rem > 0 ? '<div class="muted small">' + dueText(i.days) + '</div>' : '') + '</td><td class="num">' + rp(b.stmtBal) + '</td><td class="num muted">' + rp(b.minDue) + '</td><td class="num">' + rp(b.paid) + (b.paidDate ? '<div class="muted small">' + dshow(b.paidDate) + '</div>' : '') + '</td><td class="num strong">' + rp(i.rem) + '</td><td><span class="pill ' + i.cls + '">' + statusText(i.status) + '</span></td>' +
         '<td class="acts">' + rowActs('bill' + b.id, b.id, null, 'delbill', i.rem > 0 ? '<button class="btn small primary" data-act="payopen" data-id="' + b.id + '">' + t('bill.payBtn') + '</button>' : '') + '</td></tr>';
     });
     return { head: head, rows: h, pager: pagerHtml('bill', binfo) };
