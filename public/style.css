@@ -16,7 +16,7 @@
   --accent: #C6F03A;
   --accent-ink: #3F5C00;
   --accent-soft: rgba(198, 240, 58, 0.28);
-  --focus: #6B9A00;
+  --focus: #5F8A00;
   --primary: #0E100F;
   --on-primary: #FFFFFF;
   --good: #1B7346;
@@ -129,14 +129,6 @@ a { color: inherit; text-decoration: none; }
 .iconbtn:hover { color: var(--ink); background: var(--surface-3); }
 .iconbtn.compact { width: 36px; height: 36px; padding: 0; justify-content: center; border-radius: 99px; border: 1px solid var(--line); }
 .iconbtn.compact .iconbtn-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-/* Optional "back to hub" link (HUB_URL): a labelled pill in the sidebar, icon-only in the phone top bar. */
-.iconbtn.hublink { justify-content: center; gap: 8px; font-size: 12.5px; font-weight: 520; white-space: nowrap; }
-.iconbtn.hublink .ico { width: 16px; height: 16px; }
-.tools .iconbtn.hublink { display: inline-flex; width: auto; padding: 0 14px 0 12px; }
-@media (max-width: 899px) {
-  .tools .iconbtn.hublink { width: 38px; padding: 0; }
-  .tools .iconbtn.hublink .iconbtn-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-}
 
 .main { max-width: 1240px; margin: 0 auto; padding: 40px clamp(16px, 4vw, 40px) 96px; }
 .pagehead { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-bottom: 28px; flex-wrap: wrap; }
@@ -307,7 +299,8 @@ td.empty { display: table-cell; text-align: center; padding: 48px 16px; }
 .type.t-fee { color: var(--bad); }
 
 /* ---------- tables ---------- */
-.scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+/* position: relative keeps absolutely positioned .sr labels inside the scroller (no page-wide horizontal scroll). */
+.scroll { position: relative; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 table { width: 100%; border-collapse: collapse; }
 th, td { padding: 12px 14px; text-align: left; vertical-align: middle; }
 th { font-family: var(--font-mono); font-size: 10.5px; font-weight: 500; color: var(--muted); letter-spacing: 0.08em; text-transform: uppercase; border-bottom: 1px solid var(--line); white-space: nowrap; background: var(--surface); }

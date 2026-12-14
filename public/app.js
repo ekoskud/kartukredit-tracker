@@ -48,7 +48,7 @@
     spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="2.5"/>',
     hub: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>'
   };
-  function icon(n, cls) { return '<svg class="ico' + (cls ? ' ' + cls : '') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[n] || '') + '</svg>'; }
+  function icon(n, cls) { return '<svg class="ico' + (cls ? ' ' + cls : '') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[n] || '') + '</svg>'; }
 
   /* ---------- theme ---------- */
   var THEMES = ['system', 'light', 'dark'];
@@ -65,8 +65,9 @@
   }
 
   // Optional link back to the hub dashboard (server HUB_URL); hidden when not configured.
+  // Same markup in every suite app: labelled pill on wide screens, icon-only button on phones (see shared.css).
   function hubLink() {
-    return hubUrl ? '<a class="iconbtn hublink" href="' + esc(hubUrl) + '" title="Back to dashboard">' + icon('hub') + '<span class="iconbtn-l">Dashboard</span></a>' : '';
+    return hubUrl ? '<a class="iconbtn hublink" href="' + esc(hubUrl) + '" aria-label="Dashboard" title="Dashboard">' + icon('hub') + '<span class="hublink-l">Dashboard</span></a>' : '';
   }
 
   function toast(msg, ok) {
@@ -540,7 +541,7 @@
   function brand() { return '<div class="brand">' + brandMark() + '<span class="brand-name">Kartu Kredit<span>Tracker</span></span></div>'; }
   function authShell(inner) {
     return '<div class="auth-wrap"><div class="auth-art" aria-hidden="true"><div class="art-card a1"></div><div class="art-card a2"></div><div class="art-copy"><p class="eyebrow">Private · Self-hosted</p><p class="art-title"><span>Every card, every statement,</span> <span>in one quiet place.</span></p></div></div>' +
-      '<div class="auth-pane"><div class="auth-top">' + brand() + (hubUrl ? '<div class="top-acts">' + hubLink() + themeBtn('compact') + '</div>' : themeBtn('compact')) + '</div><div class="auth">' + inner + '</div><p class="auth-foot">' + icon('lock') + 'Your data stays on your own server.</p></div></div>';
+      '<div class="auth-pane"><div class="auth-top">' + brand() + '<div class="auth-tools">' + hubLink() + themeBtn('compact') + '</div></div><div class="auth">' + inner + '</div><p class="auth-foot">' + icon('lock') + 'Your data stays on your own server.</p></div></div>';
   }
   function vLogin() {
     var create = authStatus === 'create', migrate = authStatus === 'migrate';

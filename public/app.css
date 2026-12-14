@@ -1,0 +1,38 @@
+/*
+ * Kartu Kredit Tracker — app layer, loaded after shared.css (the Ledger Suite layer shared with Balance Sheet).
+ * Maps this app's local custom properties onto the suite tokens and holds Kartu Kredit Tracker-only component tweaks.
+ */
+/* Token aliases. The selector list outranks the light/dark blocks in style.css so both schemes use the suite palette. */
+:root, :root[data-theme], :root:not([data-theme="light"]) {
+  --bg: var(--ds-bg); --surface: var(--ds-surface); --surface-2: var(--ds-surface-2); --surface-3: var(--ds-surface-3);
+  --ink: var(--ds-ink); --ink-2: var(--ds-ink-2); --muted: var(--ds-muted); --line: var(--ds-line); --line-2: var(--ds-line-2);
+  --primary: var(--ds-ink); --good: var(--ds-good); --good-bg: var(--ds-good-soft); --warn: var(--ds-warn); --warn-bg: var(--ds-warn-soft);
+  --bad: var(--ds-bad); --bad-bg: var(--ds-bad-soft); --neutral-bg: var(--ds-surface-3); --scrim: var(--ds-scrim);
+  --shadow: var(--ds-shadow); --shadow-lg: var(--ds-shadow-lg); --radius-sm: var(--ds-radius-sm); --radius: var(--ds-radius);
+  --font: var(--ds-font); --font-mono: var(--ds-mono); --ease: var(--ds-ease);
+  --art-bg: #0F1110;
+  --art-accent: #C6F03A;
+}
+
+/* Kartu Kredit Tracker: type */
+.pagehead h1, .auth h1 { font-family: var(--ds-font); font-weight: 600; letter-spacing: -0.04em; line-height: 1.04; }
+.pagehead h1 { font-size: clamp(30px, 3.6vw, 42px); }
+.auth h1 { font-size: clamp(30px, 4vw, 36px); }
+.eyebrow, .pagehead .sub, th, .stat .l {
+  font-family: var(--ds-mono); font-size: 10.5px; font-weight: 500; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ds-muted);
+}
+.n { font-family: var(--ds-mono); font-size: 10.5px; font-weight: 500; }
+.lblpick-title, .swatches legend { font-size: 12.5px; font-weight: 520; color: var(--ds-ink-2); }
+
+/* Kartu Kredit Tracker: surfaces and controls */
+.panel, .stats { border-color: var(--ds-line); border-radius: var(--ds-radius); box-shadow: var(--ds-shadow); }
+.btn.small { min-height: 32px; height: 32px; padding: 0 12px; font-size: 12.5px; }
+.iconbtn.compact { width: 38px; height: 38px; }
+.lf-seg { padding: 3px; border-radius: 999px; background: var(--ds-surface-3); border: 1px solid var(--ds-line); }
+.lf-seg button { min-height: 28px; height: 28px; padding: 0 12px; border-radius: 999px; font-size: 12px; font-weight: 520; }
+.lf-seg button[aria-pressed="true"] { background: var(--ds-surface); color: var(--ds-ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
+.banner { border-radius: 12px; }
+
+/* Kartu Kredit Tracker: login illustration (cards keep their style.css finishes) */
+.art-card.a1 { background: linear-gradient(150deg, #3A55E8, #1A2A8F); }
+.art-card.a2 { background: linear-gradient(150deg, #1E2220, #0B0D0C); }

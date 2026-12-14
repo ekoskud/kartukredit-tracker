@@ -1,7 +1,7 @@
 /*
- * Kartu Kredit Tracker — Ledger Suite design layer.
- * Shares design tokens with Balance Sheet (keep values in sync); rules here cover Kartu Kredit Tracker components only.
- * Loaded after style.css so these foundations override older local values; app accents stay in style.css.
+ * Ledger Suite design layer, shared by Balance Sheet and Kartu Kredit Tracker.
+ * Keep this file byte-identical in both apps. App-specific token aliases and component tweaks live in app.css.
+ * Load order: style.css (app base) -> shared.css (suite tokens, shell, controls) -> app.css (app layer).
  */
 @font-face { font-family: "Geist"; src: url("fonts/geist.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
 @font-face { font-family: "Geist Mono"; src: url("fonts/geist-mono.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
@@ -37,14 +37,6 @@
   --ds-ease: cubic-bezier(0.2, 0.75, 0.2, 1);
   --ds-ring: color-mix(in srgb, var(--focus) 20%, transparent);
   --on-primary: #FFFFFF;
-  --bg: var(--ds-bg); --surface: var(--ds-surface); --surface-2: var(--ds-surface-2); --surface-3: var(--ds-surface-3);
-  --ink: var(--ds-ink); --ink-2: var(--ds-ink-2); --muted: var(--ds-muted); --line: var(--ds-line); --line-2: var(--ds-line-2);
-  --primary: var(--ds-ink); --good: var(--ds-good); --good-bg: var(--ds-good-soft); --warn: var(--ds-warn); --warn-bg: var(--ds-warn-soft);
-  --bad: var(--ds-bad); --bad-bg: var(--ds-bad-soft); --neutral-bg: var(--ds-surface-3); --scrim: var(--ds-scrim);
-  --shadow: var(--ds-shadow); --shadow-lg: var(--ds-shadow-lg); --radius-sm: var(--ds-radius-sm); --radius: var(--ds-radius);
-  --font: var(--ds-font); --font-mono: var(--ds-mono); --ease: var(--ds-ease);
-  --art-bg: #0F1110;
-  --art-accent: #C6F03A;
 }
 
 :root[data-theme="dark"] {
@@ -101,25 +93,6 @@ input.pin::placeholder { letter-spacing: 0.6em; }
 /* Feedback */
 .toast { border-radius: 999px; background: #0F1211; color: #ECEEE9; box-shadow: var(--ds-shadow-lg), inset 0 0 0 1px rgba(255, 255, 255, 0.08); font-size: 13.5px; }
 
-/* Kartu Kredit Tracker: type */
-.pagehead h1, .auth h1 { font-family: var(--ds-font); font-weight: 600; letter-spacing: -0.04em; line-height: 1.04; }
-.pagehead h1 { font-size: clamp(30px, 3.6vw, 42px); }
-.auth h1 { font-size: clamp(30px, 4vw, 36px); }
-.eyebrow, .pagehead .sub, th, .stat .l {
-  font-family: var(--ds-mono); font-size: 10.5px; font-weight: 500; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ds-muted);
-}
-.n { font-family: var(--ds-mono); font-size: 10.5px; font-weight: 500; }
-.lblpick-title, .swatches legend { font-size: 12.5px; font-weight: 520; color: var(--ds-ink-2); }
-
-/* Kartu Kredit Tracker: surfaces and controls */
-.panel, .stats { border-color: var(--ds-line); border-radius: var(--ds-radius); box-shadow: var(--ds-shadow); }
-.btn.small { min-height: 32px; height: 32px; padding: 0 12px; font-size: 12.5px; }
-.iconbtn.compact { width: 38px; height: 38px; }
-.lf-seg { padding: 3px; border-radius: 999px; background: var(--ds-surface-3); border: 1px solid var(--ds-line); }
-.lf-seg button { min-height: 28px; height: 28px; padding: 0 12px; border-radius: 999px; font-size: 12px; font-weight: 520; }
-.lf-seg button[aria-pressed="true"] { background: var(--ds-surface); color: var(--ds-ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
-.banner { border-radius: 12px; }
-
 /* ===== Suite layout (keep identical in both apps) ===== */
 /* Login: brand art left, PIN pane right */
 .auth-wrap { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(400px, 1fr); min-height: 100vh; }
@@ -137,6 +110,7 @@ input.pin::placeholder { letter-spacing: 0.6em; }
 .art-title { font-size: 40px; line-height: 1.05; letter-spacing: -0.045em; font-weight: 500; margin-top: 14px; }
 .auth-pane { display: flex; flex-direction: column; min-height: 100vh; padding: 28px clamp(24px, 5vw, 64px); background: var(--ds-surface); }
 .auth-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.auth-tools { display: flex; align-items: center; gap: 8px; }
 .auth {
   flex: 1; display: flex; flex-direction: column; justify-content: center; align-items: stretch; gap: 10px;
   width: 100%; max-width: 360px; min-height: 0; margin: 0 auto; padding: 40px 0; background: none;
@@ -172,13 +146,13 @@ input.pin::placeholder { letter-spacing: 0.6em; }
   font-family: var(--ds-mono); font-size: 10.5px; font-weight: 500; background: var(--ds-surface-3); color: var(--ds-muted);
 }
 .navlist a[aria-current="page"] .n { background: var(--focus); color: var(--on-primary); }
-.tools { margin-top: auto; display: flex; gap: 8px; padding: 0 6px; }
-.tools .iconbtn {
+.tools { margin-top: auto; display: flex; flex-wrap: wrap; gap: 8px; padding: 0 6px; }
+.tools .iconbtn, .auth-tools .iconbtn {
   display: inline-grid; place-items: center; width: 38px; height: 38px; padding: 0; border-radius: 999px;
   border: 1px solid var(--ds-line); background: var(--ds-surface); color: var(--ds-ink-2);
 }
-.tools .iconbtn:hover { border-color: var(--ds-line-2); background: var(--ds-surface-2); color: var(--ds-ink); }
-.tools .iconbtn[aria-pressed="true"] { background: var(--ds-ink); border-color: var(--ds-ink); color: var(--on-primary); }
+.tools .iconbtn:hover, .auth-tools .iconbtn:hover { border-color: var(--ds-line-2); background: var(--ds-surface-2); color: var(--ds-ink); }
+.tools .iconbtn[aria-pressed="true"], .auth-tools .iconbtn[aria-pressed="true"] { background: var(--ds-ink); border-color: var(--ds-ink); color: var(--on-primary); }
 .bottom { display: none; }
 .content {
   width: 100%; max-width: 1180px; margin: 0 auto; padding: 36px clamp(20px, 4vw, 48px) 80px;
@@ -234,6 +208,29 @@ label { margin-bottom: 6px; }
 .art-title { font-size: clamp(26px, 2.9vw, 40px); }
 .art-title span { display: block; white-space: nowrap; }
 
-/* Kartu Kredit Tracker: login illustration (cards keep their style.css finishes) */
-.art-card.a1 { background: linear-gradient(150deg, #3A55E8, #1A2A8F); }
-.art-card.a2 { background: linear-gradient(150deg, #1E2220, #0B0D0C); }
+/* Hub link ("Dashboard", only rendered when the server sets HUB_URL): first item in .tools / .auth-tools.
+   Wide screens: a labelled pill (on its own row in the sidebar). Phones: a 38px icon-only button. */
+.tools .hublink, .auth-tools .hublink {
+  display: inline-flex; align-items: center; justify-content: flex-start; gap: 8px; width: auto; padding: 0 16px 0 12px;
+  font-size: 12.5px; font-weight: 520; line-height: 1; white-space: nowrap; text-decoration: none;
+}
+.tools .hublink { flex: 1 0 100%; }
+.hublink .ic, .hublink .ico { width: 16px; height: 16px; }
+@media (max-width: 899px) {
+  .side > a { min-width: 0; }
+  .tools { flex: none; flex-wrap: nowrap; }
+  .tools .hublink, .auth-tools .hublink { flex: none; width: 38px; padding: 0; justify-content: center; }
+  .hublink .hublink-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .bottom a { min-width: 0; }
+  .bottom a .lbl, .bottom a .nl { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+@media (max-width: 389px) {
+  .tools { gap: 6px; }
+  .bottom a { font-size: 10px; letter-spacing: -0.01em; }
+}
+
+/* Boot and no-JS screens */
+.boot { min-height: 100vh; display: grid; place-items: center; }
+.spinner { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--ds-line-2); border-top-color: var(--focus); animation: ds-spin 0.8s linear infinite; }
+@keyframes ds-spin { to { transform: rotate(360deg); } }
+.noscript { padding: 16px; }
