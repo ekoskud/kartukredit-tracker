@@ -1,2 +1,15 @@
-data/
+# Dependencies and build output
 node_modules/
+dist/
+
+# Local data: SQLite database, automatic backups, restore leftovers
+data/
+backups/
+*.before-restore-*
+
+# Environment files (keep the documented example)
+.env*
+!.env.example
+
+# Logs
+*.log
