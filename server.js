@@ -625,11 +625,24 @@ async function handleApi(req, res, url) {
 
 /* ---------------- static files ---------------- */
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
+// Cloudflare rewrites Cache-Control on .js/.css, so index.html points at content-hashed URLs
+// (./app.js?v=<hash>) to bust stale caches after a deploy. Computed once: files are read-only.
+const INDEX_HTML = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8').replace(
+  /(href|src)="\.\/([\w.-]+\.(?:css|js))"/g,
+  (m, attr, name) => {
+    let data;
+    try { data = fs.readFileSync(path.join(PUBLIC_DIR, name)); } catch { return m; }
+    return `${attr}="./${name}?v=${crypto.createHash('sha256').update(data).digest('hex').slice(0, 10)}"`;
+  });
 function serveStatic(req, res, url) {
   let rel;
   try { rel = decodeURIComponent(url.pathname); } catch { res.writeHead(400); return res.end('Bad request'); }
   if (rel.includes('\0')) { res.writeHead(400); return res.end('Bad request'); }
   if (rel === '/') rel = '/index.html';
+  if (rel === '/index.html') {
+    res.writeHead(200, { 'Content-Type': MIME['.html'], 'Cache-Control': 'no-cache' });
+    return res.end(req.method === 'HEAD' ? undefined : INDEX_HTML);
+  }
   const file = path.normalize(path.join(PUBLIC_DIR, rel));
   if (!file.startsWith(PUBLIC_DIR + path.sep)) { res.writeHead(403); return res.end('Forbidden'); }
   const type = MIME[path.extname(file)];

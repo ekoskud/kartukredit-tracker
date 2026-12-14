@@ -164,6 +164,10 @@ function rawStatus(base, p, host, { method = 'GET', headers = {}, body } = {}) {
   cookie = '';
   // static
   r = await fetch(base + '/'); assert.equal(r.status, 200);
+  const html = await r.text();
+  for (const a of ['style.css', 'shared.css', 'app.css', 'theme.js', 'i18n.js', 'strings.js', 'app.js']) assert.match(html, new RegExp(`"\\./${a.replace('.', '\\.')}\\?v=[0-9a-f]{10}"`));
+  assert.equal(r.headers.get('cache-control'), 'no-cache');
+  r = await fetch(base + '/app.js?v=whatever'); assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /javascript/);
   r = await fetch(base + '/..%2fserver.js'); assert.notEqual(r.status, 200);
   r = await fetch(base + '/%E0%A4%A'); assert.equal(r.status, 400);
   r = await fetch(base + '/fonts/geist.woff2'); assert.equal(r.headers.get('content-type'), 'font/woff2');
