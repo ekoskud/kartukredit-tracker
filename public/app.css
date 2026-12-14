@@ -32,6 +32,8 @@
 .lf-seg button { min-height: 28px; height: 28px; padding: 0 12px; border-radius: 999px; font-size: 12px; font-weight: 520; }
 .lf-seg button[aria-pressed="true"] { background: var(--ds-surface); color: var(--ds-ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
 .banner { border-radius: 12px; }
+/* Settings: the row hairline replaces the inline form's own divider */
+.settings .set-row .inline-form { margin-top: 0; padding-top: 0; border-top: 0; }
 
 /* Kartu Kredit Tracker: login illustration (cards keep their style.css finishes) */
 .art-card.a1 { background: linear-gradient(150deg, #3A55E8, #1A2A8F); }

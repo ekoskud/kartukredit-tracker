@@ -54,18 +54,22 @@
   function icon(n, cls) { return '<svg class="ico' + (cls ? ' ' + cls : '') + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[n] || '') + '</svg>'; }
 
   /* ---------- theme ---------- */
-  var THEMES = ['system', 'light', 'dark'];
-  var theme = (function () { try { var t = localStorage.getItem('kk-theme'); return THEMES.indexOf(t) >= 0 ? t : 'system'; } catch (e) { return 'system'; } })();
-  function applyTheme() {
-    if (theme === 'system') document.documentElement.removeAttribute('data-theme');
-    else document.documentElement.setAttribute('data-theme', theme);
-  }
-  applyTheme();
+  // Suite-wide setting (theme.js, localStorage "suite-theme"): applied before first paint and synced across tabs and apps.
+  var THEMES = SuiteTheme.list;
   function themeBtn(cls) {
-    var next = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
+    var theme = SuiteTheme.value, next = SuiteTheme.next;
     var name = t('theme.' + theme);
     return '<button type="button" class="iconbtn ' + (cls || '') + '" data-act="theme" aria-label="' + esc(t('theme.aria', { name: name, next: t('theme.' + next).toLowerCase() })) + '" title="' + esc(t('theme.title', { name: name })) + '">' + icon(theme === 'system' ? 'system' : theme === 'light' ? 'sun' : 'moon') + '<span class="iconbtn-l">' + esc(t('theme.label', { name: name })) + '</span></button>';
   }
+  // Theme changed here, in another tab or in another app: update the toggles in place (no re-render, so open sheets and typing survive).
+  SuiteTheme.onChange(function (v) {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-act="theme"]'), function (b) {
+      var had = document.activeElement === b, tmp = document.createElement('div');
+      tmp.innerHTML = themeBtn('compact');
+      var nb = tmp.firstChild; b.replaceWith(nb); if (had) nb.focus();
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-act="settheme"]'), function (b) { b.setAttribute('aria-pressed', String(b.dataset.v === v)); });
+  });
   // Language toggle (EN / ID), right after the theme toggle; i18n.js handles the click via [data-lang-toggle].
   function langBtn() {
     var l = esc(t('lang.label'));
@@ -518,36 +522,84 @@
   function applyBill() { var p = billPart(); $('#billhead').innerHTML = p.head; $('#billbody').innerHTML = p.rows; $('#billpager').innerHTML = p.pager; }
   function applyPage(k) { confirmDel = null; if (k === 'tx') applyTx(); else applyBill(); }
 
+  /* ---------- Settings (Ledger Suite settings pattern, see .settings in shared.css) ---------- */
+  function setSection(id, title, desc, rows, danger) {
+    return '<section class="set-section' + (danger ? ' set-danger' : '') + '" id="' + id + '" aria-labelledby="' + id + '-h"><div class="set-head"><h2 id="' + id + '-h">' + title + '</h2>' +
+      (desc ? '<p>' + desc + '</p>' : '') + '</div>' + rows.join('') + '</section>';
+  }
+  // o: layout ('block' | 'inline'), labelFor (when the control is one input/select), labelId, icon, extra (appended after
+  // the control, e.g. a confirm strip). A row without a label renders only its control.
+  function setRow(label, desc, ctrl, o) {
+    o = o || {};
+    var lab = o.labelFor ? '<label class="set-label" for="' + o.labelFor + '">' + label + '</label>'
+      : '<span class="set-label"' + (o.labelId ? ' id="' + o.labelId + '"' : '') + '>' + (o.icon ? icon(o.icon) : '') + label + '</span>';
+    return '<div class="set-row' + (o.layout ? ' is-' + o.layout : '') + '">' +
+      (label != null ? '<div class="set-row-text">' + lab + (desc ? '<span class="set-desc">' + desc + '</span>' : '') + '</div>' : '') +
+      (ctrl ? '<div class="set-row-ctrl">' + ctrl + '</div>' : '') + (o.extra || '') + '</div>';
+  }
+  // Segmented control: opts are [value, label, lang?]; each button carries data-act + data-v.
+  function segmented(labelId, opts, val, actName) {
+    return '<div class="seg" role="group" aria-labelledby="' + labelId + '">' + opts.map(function (o) {
+      return '<button type="button" data-act="' + actName + '" data-v="' + esc(o[0]) + '"' + (o[2] ? ' lang="' + o[2] + '"' : '') + ' aria-pressed="' + (String(o[0]) === String(val)) + '">' + esc(o[1]) + '</button>';
+    }).join('') + '</div>';
+  }
+  // Inline confirmation strip for a destructive action (Escape or Cancel returns focus to the trigger).
+  function setConfirm(id, msg, confirmLabel, confirmAct, cancelAct) {
+    return '<div class="set-confirm" role="alertdialog" aria-labelledby="' + id + '-msg">' + icon('alert') + '<p id="' + id + '-msg">' + msg + '</p>' +
+      '<div class="set-confirm-actions"><button class="btn danger small" type="button" id="' + id + '" data-act="' + confirmAct + '">' + confirmLabel + '</button>' +
+      '<button class="btn ghost small" type="button" data-act="' + cancelAct + '">' + t('common.cancel') + '</button></div></div>';
+  }
+
   function vSettings() {
-    var h = '<div class="settings-grid">';
-    h += '<section class="panel padded settings"><div class="s-head"><h2>' + t('set.categories') + '</h2><p class="hint">' + t('set.categoriesHint') + '</p></div><div class="chips">';
-    state.categories.forEach(function (c) { h += '<span class="chip">' + esc(c.name) + '<button type="button" data-act="delcat" data-id="' + c.id + '" aria-label="' + te('set.removeAria', { name: c.name }) + '">' + icon('x') + '</button></span>'; });
-    h += '</div><form class="inline-form" id="catform"><div class="grow"><label for="cat-name">' + t('set.newCategory') + '</label><input id="cat-name" type="text" required maxlength="40" placeholder="' + t('set.categoryPh') + '"></div><button class="btn primary" type="submit">' + t('common.add') + '</button></form></section>';
+    var h = '<div class="settings">';
+    h += setSection('set-appearance', t('settings.appearance'), t('settings.appearanceDesc'), [
+      setRow(t('settings.theme'), null, segmented('set-theme-l', THEMES.map(function (x) { return [x, t('theme.' + x)]; }), SuiteTheme.value, 'settheme'), { labelId: 'set-theme-l' }),
+      // Language names are endonyms and never translated.
+      setRow(t('lang.label'), null, segmented('set-lang-l', [['en', 'English', 'en'], ['id', 'Bahasa Indonesia', 'id']], I18N.lang, 'setlang'), { labelId: 'set-lang-l' })
+    ]);
 
-    h += '<section class="panel padded settings"><div class="s-head"><h2>' + t('set.labels') + '</h2><p class="hint">' + t('set.labelsHint', { max: MAX_TX_LABELS }) + '</p></div><div class="lbllist">';
-    state.labels.forEach(function (l) {
+    var chips = '<div class="chips">' + state.categories.map(function (c) {
+      return '<span class="chip">' + esc(c.name) + '<button type="button" data-act="delcat" data-id="' + c.id + '" aria-label="' + te('set.removeAria', { name: c.name }) + '">' + icon('x') + '</button></span>';
+    }).join('') + '</div>';
+    var catForm = '<form class="inline-form" id="catform"><div class="grow"><label for="cat-name">' + t('set.newCategory') + '</label><input id="cat-name" type="text" required maxlength="40" placeholder="' + t('set.categoryPh') + '"></div><button class="btn primary" type="submit">' + t('common.add') + '</button></form>';
+    h += setSection('set-categories', t('set.categories'), t('set.categoriesHint'), [setRow(null, null, chips, { layout: 'block' }), setRow(null, null, catForm, { layout: 'block' })]);
+
+    var lbls = '<div class="lbllist">' + state.labels.map(function (l) {
       var n = state.transactions.filter(function (t) { return (t.labels || []).indexOf(l.id) >= 0; }).length;
-      h += '<div class="lblrow">' + chip(l) + '<span class="muted small">' + t('count.transactions', { count: n }) + '</span>' +
+      return '<div class="lblrow">' + chip(l) + '<span class="muted small">' + t('count.transactions', { count: n }) + '</span>' +
         (confirmDel === 'lbl' + l.id ? '<span class="warntext">' + t('set.removesFrom', { count: n }) + '</span>' : '<span></span>') + rowActs('lbl' + l.id, l.id, null, 'dellbl') + '</div>';
-    });
-    if (!state.labels.length) h += '<p class="hint">' + t('set.noLabels') + '</p>';
-    h += '</div><form class="inline-form" id="lblform"><div class="grow"><label for="lbl-name">' + t('set.newLabel') + '</label><input id="lbl-name" type="text" required maxlength="24" placeholder="' + t('set.labelPh') + '"></div>' +
+    }).join('') + (state.labels.length ? '' : '<p class="hint">' + t('set.noLabels') + '</p>') + '</div>';
+    var lblForm = '<form class="inline-form" id="lblform"><div class="grow"><label for="lbl-name">' + t('set.newLabel') + '</label><input id="lbl-name" type="text" required maxlength="24" placeholder="' + t('set.labelPh') + '"></div>' +
       '<fieldset class="swatches"><legend>' + t('set.color') + '</legend>' + LABEL_COLORS.map(function (c, i) { return '<label class="swatch"><input type="radio" name="lblcolor" value="' + c[0] + '"' + (i === 0 ? ' checked' : '') + '><span class="dot" style="background:' + c[0] + '"></span><span class="sr">' + t('color.' + c[1]) + '</span></label>'; }).join('') + '</fieldset>' +
-      '<button class="btn primary" type="submit">' + t('common.add') + '</button></form></section>';
+      '<button class="btn primary" type="submit">' + t('common.add') + '</button></form>';
+    h += setSection('set-labels', t('set.labels'), t('set.labelsHint', { max: MAX_TX_LABELS }), [setRow(null, null, lbls, { layout: 'block' }), setRow(null, null, lblForm, { layout: 'block' })]);
 
-    h += '<section class="panel padded settings"><div class="s-head"><h2>' + t('set.changePin') + '</h2><p class="hint">' + t('set.changePinHint') + '</p></div><form class="stack" id="pinform">' +
-      pinField('pin-cur', t('auth.currentPin'), 'current-password') + pinField('pin-new', t('auth.newPin'), 'new-password') + pinField('pin-new2', t('auth.confirmNewPin'), 'new-password') +
-      '<div><button class="btn primary" type="submit">' + icon('lock') + t('set.changePin') + '</button></div></form></section>';
+    var pinForm = '<form class="set-form" id="pinform" novalidate>' +
+      pinField('pin-cur', t('auth.currentPin'), 'current-password', 'field set-form-full') + pinField('pin-new', t('auth.newPin'), 'new-password', 'field') + pinField('pin-new2', t('auth.confirmNewPin'), 'new-password', 'field') +
+      '<p class="set-error" role="alert"></p><div class="set-form-actions"><button class="btn primary" type="submit">' + t('set.changePin') + '</button></div></form>';
+    h += setSection('set-security', t('settings.security'), t('settings.securityDesc'), [
+      setRow(t('set.changePin'), t('set.changePinHint'), pinForm, { layout: 'block' }),
+      setRow(t('settings.lockNow'), t('settings.lockNowDesc'), '<button class="btn ghost" type="button" data-act="logout">' + icon('lock') + t('settings.lockNow') + '</button>')
+    ]);
 
-    h += '<section class="panel padded settings"><div class="s-head"><h2>' + esc(t('set.data')) + '</h2><p class="hint">' + t('set.dataHint') + '</p></div><div class="btns"><button class="btn ghost" type="button" data-act="exportcsv">' + icon('download') + t('set.exportCsv') + '</button>' +
-      (state.cards.length ? '' : '<button class="btn ghost" data-act="demo">' + t('act.loadSample') + '</button>') + '</div>' +
-      '<div class="danger-zone">' + (confirmDel === 'reset' ? '<span class="warntext">' + t('set.resetWarn') + '</span><div class="btns"><button class="btn ghost" data-act="cancelconfirm">' + t('common.cancel') + '</button><button class="btn danger" data-act="reset">' + t('common.confirmDelete') + '</button></div>' : '<span class="muted small">' + t('set.resetHint') + '</span><button class="btn ghost warnlink" data-act="reset">' + t('set.resetBtn') + '</button>') + '</div></section>';
+    var dataRows = [setRow(t('set.exportTitle'), t('set.exportDesc'), '<button class="btn ghost" type="button" data-act="exportcsv">' + icon('download') + t('set.downloadCsv') + '</button>')];
+    if (!state.cards.length) dataRows.push(setRow(t('set.sampleTitle'), t('set.sampleDesc'), '<button class="btn ghost" type="button" data-act="demo">' + icon('spark') + t('act.loadSample') + '</button>'));
+    h += setSection('set-data', esc(t('set.data')), t('set.dataHint'), dataRows);
+
+    h += setSection('set-about', t('settings.about'), null, [
+      setRow(t('app.name'), t('settings.aboutDesc'), hubUrl ? '<a class="btn ghost" href="' + esc(hubUrl) + '">' + icon('hub') + t('hub.label') + '</a>' : '')
+    ]);
+
+    h += setSection('set-danger', t('settings.danger'), t('settings.dangerDesc'), [
+      setRow(t('set.resetTitle'), t('set.resetHint'), '<button class="btn danger-ghost" type="button" data-act="reset">' + t('set.resetBtn') + '</button>',
+        { extra: confirmDel === 'reset' ? setConfirm('reset-confirm', t('set.resetWarn'), t('common.confirmDelete'), 'resetgo', 'resetcancel') : '' })
+    ], true);
     return h + '</div>';
   }
 
   // 6-digit numeric PIN field; masked like a password but shows the number pad on phones.
-  function pinField(id, label, autocomplete) {
-    return '<div><label for="' + id + '">' + label + '</label><input id="' + id + '" class="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="' + autocomplete + '" title="' + t('auth.sixDigits') + '" placeholder="••••••" required></div>';
+  function pinField(id, label, autocomplete, cls) {
+    return '<div' + (cls ? ' class="' + cls + '"' : '') + '><label for="' + id + '">' + label + '</label><input id="' + id + '" class="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="' + autocomplete + '" title="' + t('auth.sixDigits') + '" placeholder="••••••" required></div>';
   }
   function brandMark() { return '<span class="brand-mark" aria-hidden="true"><i></i></span>'; }
   function brand() { return '<div class="brand">' + brandMark() + '<span class="brand-name">Kartu Kredit<span>Tracker</span></span></div>'; }
@@ -757,6 +809,18 @@
     } else if (f.id === 'lblform') {
       var chosen = f.querySelector('input[name=lblcolor]:checked');
       act(function () { return api('POST', '/api/labels', { name: val('#lbl-name'), color: chosen ? chosen.value : LABEL_COLORS[0][0] }).then(reload); }, t('toast.labelAdded'));
+    } else if (f.id === 'pinform' && f.querySelector('.set-error')) {
+      // Settings: validation and server errors stay inline in the form.
+      var se = f.querySelector('.set-error'), pc = $('#pin-cur'), pn = $('#pin-new'), pn2 = $('#pin-new2'), pbtn = f.querySelector('[type="submit"]');
+      se.textContent = '';
+      if (!pc.value) { se.textContent = t('set.enterCurrent'); pc.focus(); return; }
+      if (!/^\d{6}$/.test(pn.value)) { se.textContent = t('set.invalidNew'); pn.focus(); return; }
+      if (pn.value !== pn2.value) { se.textContent = t('auth.newPinMismatch'); pn2.focus(); return; }
+      if (busy) return;
+      busy = true; pbtn.disabled = true;
+      api('POST', '/api/auth/pin', { current: pc.value, next: pn.value })
+        .then(function () { f.reset(); toast(t('auth.pinChanged'), true); }, function (e) { se.textContent = e.message; })
+        .then(function () { busy = false; pbtn.disabled = false; });
     } else if (f.id === 'pinform') {
       if (val('#pin-new') !== val('#pin-new2')) { toast(t('auth.newPinMismatch')); return; }
       var first = state.user.needsPin;
@@ -818,9 +882,11 @@
     if (a === 'lfdone') { lfOpen(false, true); return; }
     if (a === 'lfclear') { filt.labels = []; filt.match = 'any'; lfSync(); return; }
     if (a === 'lfmatch') { filt.match = el.dataset.m; lfSync(); return; }
-    if (['deltx', 'delcard', 'delbill', 'dellbl', 'reset'].indexOf(a) < 0 && confirmDel) confirmDel = null;
+    if (['deltx', 'delcard', 'delbill', 'dellbl', 'reset', 'resetgo'].indexOf(a) < 0 && confirmDel) confirmDel = null;
     if (a === 'closesheet') closeSheet();
-    else if (a === 'theme') { theme = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]; try { localStorage.setItem('kk-theme', theme); } catch (e) {} applyTheme(); render(); var tb = $('[data-act="theme"]'); if (tb) tb.focus(); }
+    else if (a === 'theme') { SuiteTheme.cycle(); var tb = $('[data-act="theme"]'); if (tb) tb.focus(); }
+    else if (a === 'settheme') SuiteTheme.set(el.dataset.v);
+    else if (a === 'setlang') { var lv = el.dataset.v; I18N.set(lv); var lb = $('[data-act="setlang"][data-v="' + lv + '"]'); if (lb) lb.focus(); }
     else if (a === 'newtx') openTxSheet(null, el);
     else if (a === 'edittx') openTxSheet(id, el);
     else if (a === 'newcard') openCardSheet(null, el);
@@ -852,12 +918,22 @@
     else if (a === 'delcard') twoStep('card' + id, function () { return api('DELETE', '/api/cards/' + id).then(reload); }, t('toast.cardDeleted'));
     else if (a === 'delbill') twoStep('bill' + id, function () { return api('DELETE', '/api/statements/' + id).then(reload); }, t('toast.stmtDeleted'));
     else if (a === 'delcat') act(function () { return api('DELETE', '/api/categories/' + id).then(reload); }, t('toast.categoryRemoved'));
-    else if (a === 'reset') twoStep('reset', function () { return api('POST', '/api/reset').then(reload); }, t('toast.allDeleted'));
+    else if (a === 'reset') { confirmDel = 'reset'; render(); var rc = $('#reset-confirm'); if (rc) rc.focus(); }
+    else if (a === 'resetgo') {
+      el.disabled = true;
+      act(function () { return api('POST', '/api/reset').then(function () { confirmDel = null; return reload(); }); }, t('toast.allDeleted'))
+        .then(function () { var rb = $('#reset-confirm'); if (rb) rb.disabled = false; });
+    }
+    else if (a === 'resetcancel') { render(); var rt = $('[data-act="reset"]'); if (rt) rt.focus(); }
   });
 
   document.addEventListener('keydown', function (e) {
     var pop = $('#lf-pop');
     if (e.key === 'Escape' && pop && !pop.hidden) { e.stopPropagation(); lfOpen(false, true); }
+    // Escape in a Settings confirm strip cancels it and returns focus to the trigger.
+    else if (e.key === 'Escape' && confirmDel === 'reset' && e.target.closest && e.target.closest('.set-confirm')) {
+      e.preventDefault(); confirmDel = null; render(); var rt = $('[data-act="reset"]'); if (rt) rt.focus();
+    }
   });
 
   fetch(apiUrl('/api/config')).then(function (r) { return r.json(); }).then(function (c) { authStatus = c.auth || 'pin'; hubUrl = c.hubUrl || ''; }).catch(function () {})
