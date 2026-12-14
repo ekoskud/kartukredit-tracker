@@ -36,3 +36,6 @@
 /* Kartu Kredit Tracker: login illustration (cards keep their style.css finishes) */
 .art-card.a1 { background: linear-gradient(150deg, #3A55E8, #1A2A8F); }
 .art-card.a2 { background: linear-gradient(150deg, #1E2220, #0B0D0C); }
+
+/* Phones under 390px: the language toggle takes the room the "Tracker" suffix used, so the top bar shows the short brand. */
+@media (max-width: 389px) { .side .brand-name span { display: none; } }

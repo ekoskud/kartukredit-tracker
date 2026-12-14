@@ -14,6 +14,9 @@
   var MAX_TX_LABELS = 3;
 
   var $ = function (s) { return document.querySelector(s); };
+  var t = window.I18N.t;
+  // Translated text with user data escaped: every string var is HTML-escaped (numbers pass through).
+  var te = function (key, vars) { var v = {}; for (var k in vars || {}) v[k] = typeof vars[k] === 'string' ? esc(vars[k]) : vars[k]; return t(key, v); };
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
   var fmt = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 });
   var rp = function (n) { return fmt.format(Math.round(n || 0)); };
@@ -22,7 +25,7 @@
   function todayISO() { return iso(new Date()); }
   function addDays(n) { var d = new Date(); d.setDate(d.getDate() + n); return iso(d); }
   function daysUntil(s) { return Math.round((new Date(s + 'T00:00:00') - new Date(todayISO() + 'T00:00:00')) / 864e5); }
-  function dshow(s) { return s ? new Date(s + 'T00:00:00').toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : ''; }
+  function dshow(s) { return s ? new Date(s + 'T00:00:00').toLocaleDateString(I18N.locale, { day: 'numeric', month: 'short', year: 'numeric' }) : ''; }
   function parseTab() { var h = (location.hash || '').slice(1); return TABS.indexOf(h) >= 0 ? h : 'dashboard'; }
 
   /* ---------- icons (inline SVG, stroke-based) ---------- */
@@ -60,14 +63,19 @@
   applyTheme();
   function themeBtn(cls) {
     var next = THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length];
-    var name = { system: 'System', light: 'Light', dark: 'Dark' }[theme];
-    return '<button type="button" class="iconbtn ' + (cls || '') + '" data-act="theme" aria-label="Theme: ' + name + '. Switch to ' + next + '" title="Theme: ' + name + '">' + icon(theme === 'system' ? 'system' : theme === 'light' ? 'sun' : 'moon') + '<span class="iconbtn-l">' + name + ' theme</span></button>';
+    var name = t('theme.' + theme);
+    return '<button type="button" class="iconbtn ' + (cls || '') + '" data-act="theme" aria-label="' + esc(t('theme.aria', { name: name, next: t('theme.' + next).toLowerCase() })) + '" title="' + esc(t('theme.title', { name: name })) + '">' + icon(theme === 'system' ? 'system' : theme === 'light' ? 'sun' : 'moon') + '<span class="iconbtn-l">' + esc(t('theme.label', { name: name })) + '</span></button>';
+  }
+  // Language toggle (EN / ID), right after the theme toggle; i18n.js handles the click via [data-lang-toggle].
+  function langBtn() {
+    var l = esc(t('lang.label'));
+    return '<button type="button" class="iconbtn lang-btn compact" data-lang-toggle title="' + l + '" aria-label="' + l + '">' + I18N.code + '</button>';
   }
 
   // Optional link back to the hub dashboard (server HUB_URL); hidden when not configured.
   // Same markup in every suite app: labelled pill on wide screens, icon-only button on phones (see shared.css).
   function hubLink() {
-    return hubUrl ? '<a class="iconbtn hublink" href="' + esc(hubUrl) + '" aria-label="Dashboard" title="Dashboard">' + icon('hub') + '<span class="hublink-l">Dashboard</span></a>' : '';
+    return hubUrl ? '<a class="iconbtn hublink" href="' + esc(hubUrl) + '" aria-label="' + esc(t('hub.label')) + '" title="' + esc(t('hub.label')) + '">' + icon('hub') + '<span class="hublink-l">' + esc(t('hub.label')) + '</span></a>' : '';
   }
 
   function toast(msg, ok) {
@@ -86,7 +94,7 @@
     return fetch(apiUrl(path), opts).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
         if (r.status === 401 && path !== '/api/auth/login' && path !== '/api/auth/setup') { signedOut(); }
-        if (!r.ok) throw new Error(j.error || 'Request failed');
+        if (!r.ok) throw new Error(j.error ? I18N.srv(j.error) : t('common.requestFailed'));
         return j;
       });
     });
@@ -97,7 +105,7 @@
     if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
     return fetch(apiUrl(path), opts).then(function (r) {
       if (r.status === 401) signedOut();
-      if (!r.ok) return r.json().catch(function () { return {}; }).then(function (j) { throw new Error(j.error || 'Download failed'); });
+      if (!r.ok) return r.json().catch(function () { return {}; }).then(function (j) { throw new Error(j.error ? I18N.srv(j.error) : t('common.downloadFailed')); });
       var cd = r.headers.get('Content-Disposition') || '', m = cd.match(/filename="([^"]+)"/);
       return r.blob().then(function (blob) {
         var a = document.createElement('a'), u = URL.createObjectURL(blob);
@@ -137,7 +145,7 @@
 
   /* ---------- calculations ---------- */
   function cardOf(id) { return state.cards.find(function (c) { return c.id === id; }); }
-  function cardName(id) { var c = cardOf(id); return c ? c.name : 'Deleted card'; }
+  function cardName(id) { var c = cardOf(id); return c ? c.name : t('card.deleted'); }
   function balance(id) {
     var b = 0;
     state.transactions.forEach(function (t) { if (t.cardId !== id) return; if (t.type === 'Purchase' || t.type === 'Fee/Interest') b += t.amount; else b -= t.amount; });
@@ -168,8 +176,11 @@
   function chip(l) { return '<span class="lbl" style="--c:' + esc(l.color) + '">' + esc(l.name) + '</span>'; }
   function chipsFor(t) { var h = (t.labels || []).map(labelOf).filter(Boolean).map(chip).join(''); return h ? '<div class="chips-inline">' + h + '</div>' : ''; }
   function signedAmt(t) { return (t.type === 'Payment' || t.type === 'Refund') ? -t.amount : t.amount; }
-  var TX_COLS = [['date', 'Date'], ['card', 'Card'], ['desc', 'Description'], ['cat', 'Category'], ['type', 'Type'], ['amount', 'Amount', 'num']];
-  var BILL_COLS = [['card', 'Card'], ['stmt', 'Statement'], ['due', 'Due'], ['bal', 'Balance', 'num'], ['min', 'Minimum', 'num'], ['paid', 'Paid', 'num'], ['rem', 'Remaining', 'num'], ['status', 'Status']];
+  // Column labels are translation keys (col.<id>).
+  var TX_COLS = [['date'], ['card'], ['desc'], ['cat'], ['type'], ['amount', 'num']];
+  var BILL_COLS = [['card'], ['stmt'], ['due'], ['bal', 'num'], ['min', 'num'], ['paid', 'num'], ['rem', 'num'], ['status']];
+  function statusText(s) { return t('status.' + s); }
+  function typeText(s) { return t('type.' + s); }
   var DESC_FIRST = { date: 1, amount: 1, stmt: 1, due: 1, bal: 1, min: 1, paid: 1, rem: 1 };
   var STATUS_ORDER = { 'Overdue': 0, 'Min paid, overdue': 1, 'Due soon': 2, 'Min paid': 3, 'Upcoming': 4, 'Paid': 5 };
 
@@ -191,7 +202,7 @@
     var s = sortSt[k];
     return '<tr>' + (lead || '') + cols.map(function (c) {
       var on = s.key === c[0], aria = on ? (s.dir === 'asc' ? 'ascending' : 'descending') : 'none';
-      return '<th scope="col" class="' + (c[2] || '') + '" aria-sort="' + aria + '"><button type="button" class="sortbtn' + (on ? ' on' : '') + '" data-act="sort" data-k="' + k + '" data-col="' + c[0] + '">' + c[1] +
+      return '<th scope="col" class="' + (c[1] || '') + '" aria-sort="' + aria + '"><button type="button" class="sortbtn' + (on ? ' on' : '') + '" data-act="sort" data-k="' + k + '" data-col="' + c[0] + '">' + t('col.' + c[0]) +
         '<span class="arr" aria-hidden="true">' + (on ? (s.dir === 'asc' ? '↑' : '↓') : '↕') + '</span></button></th>';
     }).join('') + (trail || '') + '</tr>';
   }
@@ -205,24 +216,24 @@
     if (!info.total) return '';
     var p = pg[k], first = p.page <= 1, last = p.page >= info.pages;
     var btn = function (act, label, off, aria) { return '<button type="button" class="btn ghost small" data-act="' + act + '" data-k="' + k + '"' + (off ? ' disabled' : '') + ' aria-label="' + aria + '">' + label + '</button>'; };
-    return '<nav class="pager" aria-label="Pagination"><span class="muted" aria-live="polite">Showing <b>' + info.start + '–' + info.end + '</b> of <b>' + info.total + '</b></span>' +
-      '<label class="pgsize">Rows<select data-pgsize="' + k + '">' + [10, 25, 50, 100].map(function (n) { return '<option value="' + n + '"' + (n === p.size ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></label>' +
-      '<div class="pgbtns">' + btn('pgfirst', '«', first, 'First page') + btn('pgprev', '‹', first, 'Previous page') +
+    return '<nav class="pager" aria-label="' + t('pager.aria') + '"><span class="muted" aria-live="polite">' + t('pager.showing', { start: info.start, end: info.end, total: info.total }) + '</span>' +
+      '<label class="pgsize">' + t('pager.rows') + '<select data-pgsize="' + k + '">' + [10, 25, 50, 100].map(function (n) { return '<option value="' + n + '"' + (n === p.size ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></label>' +
+      '<div class="pgbtns">' + btn('pgfirst', '«', first, t('pager.first')) + btn('pgprev', '‹', first, t('pager.prev')) +
       '<span class="pgnum">' + p.page + ' / ' + info.pages + '</span>' +
-      btn('pgnext', '›', last, 'Next page') + btn('pgend', '»', last, 'Last page') + '</div></nav>';
+      btn('pgnext', '›', last, t('pager.next')) + btn('pgend', '»', last, t('pager.last')) + '</div></nav>';
   }
   function rowActs(key, id, editAct, delAct, lead) {
     var b = '<div class="actbox">';
-    if (confirmDel === key) return b + '<button class="btn ghost small" data-act="cancelconfirm">Cancel</button><button class="btn danger small" data-act="' + delAct + '" data-id="' + id + '">Confirm delete</button></div>';
-    return b + (lead || '') + (editAct ? '<button class="btn ghost small" data-act="' + editAct + '" data-id="' + id + '">Edit</button>' : '') + '<button class="btn ghost small warnlink" data-act="' + delAct + '" data-id="' + id + '">Delete</button></div>';
+    if (confirmDel === key) return b + '<button class="btn ghost small" data-act="cancelconfirm">' + t('common.cancel') + '</button><button class="btn danger small" data-act="' + delAct + '" data-id="' + id + '">' + t('common.confirmDelete') + '</button></div>';
+    return b + (lead || '') + (editAct ? '<button class="btn ghost small" data-act="' + editAct + '" data-id="' + id + '">' + t('common.edit') + '</button>' : '') + '<button class="btn ghost small warnlink" data-act="' + delAct + '" data-id="' + id + '">' + t('common.delete') + '</button></div>';
   }
   function tile(l, v, note, cls) { return '<div class="stat"><div class="l">' + l + '</div><div class="v num ' + (cls || '') + '">' + v + '</div>' + (note ? '<div class="note">' + note + '</div>' : '') + '</div>'; }
   function opts(arr, selVal, idKey) { return arr.map(function (x) { var v = idKey ? x.id : x, l = idKey ? x.name : x; return '<option value="' + esc(v) + '"' + (String(v) === String(selVal) ? ' selected' : '') + '>' + esc(l) + '</option>'; }).join(''); }
   function catNames(extra) { var n = state.categories.map(function (c) { return c.name; }); if (extra && n.indexOf(extra) < 0) n.push(extra); return n; }
   function emptyBanner() {
-    return state.cards.length ? '' : '<div class="banner"><div class="banner-ico">' + icon('spark') + '</div><div class="banner-t"><b>Welcome to your tracker</b><span>Add your first card, or load sample data to look around.</span></div><div class="btns"><button class="btn small primary" data-act="newcard">' + icon('plus') + 'Add card</button><button class="btn small ghost" data-act="demo">Load sample data</button></div></div>';
+    return state.cards.length ? '' : '<div class="banner"><div class="banner-ico">' + icon('spark') + '</div><div class="banner-t"><b>' + t('dash.welcomeTitle') + '</b><span>' + t('dash.welcomeText') + '</span></div><div class="btns"><button class="btn small primary" data-act="newcard">' + icon('plus') + t('act.addCard') + '</button><button class="btn small ghost" data-act="demo">' + t('act.loadSample') + '</button></div></div>';
   }
-  function dueText(days) { return days < 0 ? Math.abs(days) + (Math.abs(days) === 1 ? ' day late' : ' days late') : days === 0 ? 'Due today' : days + (days === 1 ? ' day left' : ' days left'); }
+  function dueText(days) { return days < 0 ? t('due.late', { count: Math.abs(days) }) : days === 0 ? t('due.today') : t('due.left', { count: days }); }
 
   // A credit-card shaped visual. Finish is picked from the card id so it stays stable.
   var FINISHES = ['obsidian', 'champagne', 'sapphire', 'emerald', 'bordeaux', 'graphite'];
@@ -230,21 +241,21 @@
   function cardVisual(c, compact) {
     var bl = balance(c.id), u = c.limit ? bl / c.limit : 0;
     return '<article class="ccard f-' + finishOf(c) + (compact ? ' compact' : '') + '">' +
-      '<div class="cc-top"><span class="cc-issuer">' + esc(c.issuer || 'Credit card') + '</span><span class="cc-util num">' + pct(u) + '</span></div>' +
+      '<div class="cc-top"><span class="cc-issuer">' + esc(c.issuer || t('card.creditCard')) + '</span><span class="cc-util num">' + pct(u) + '</span></div>' +
       '<span class="cc-chip" aria-hidden="true"></span>' +
-      '<div class="cc-num" aria-label="Card ending in ' + esc(c.last4 || 'unknown') + '">•••• •••• •••• ' + esc(c.last4 || '····') + '</div>' +
+      '<div class="cc-num" aria-label="' + te('card.endingIn', { last4: c.last4 || t('card.unknown') }) + '">•••• •••• •••• ' + esc(c.last4 || '····') + '</div>' +
       '<div class="cc-bottom"><div><span class="cc-k">' + esc(c.name) + '</span><span class="cc-v num">' + rp(bl) + '</span></div>' +
-      '<div class="cc-right"><span class="cc-k">Available</span><span class="cc-v small num">' + rp((c.limit || 0) - bl) + '</span></div></div>' +
-      '<div class="cc-bar" role="img" aria-label="Utilization ' + pct(u) + '"><i class="' + utilCls(u) + '" style="width:' + barW(u) + '%"></i></div>' +
+      '<div class="cc-right"><span class="cc-k">' + t('card.available') + '</span><span class="cc-v small num">' + rp((c.limit || 0) - bl) + '</span></div></div>' +
+      '<div class="cc-bar" role="img" aria-label="' + t('card.utilAria', { pct: pct(u) }) + '"><i class="' + utilCls(u) + '" style="width:' + barW(u) + '%"></i></div>' +
       '</article>';
   }
 
   /* ---------- Views ---------- */
   function vDashboard() {
-    var t = totals(), h = emptyBanner();
+    var tt = totals(), h = emptyBanner();
     // Utilization meter: one segment per card, sized by its balance against the combined limit.
-    var segs = t.limit ? state.cards.map(function (c) {
-      var w = Math.max(balance(c.id), 0) / t.limit * 100;
+    var segs = tt.limit ? state.cards.map(function (c) {
+      var w = Math.max(balance(c.id), 0) / tt.limit * 100;
       return w > 0 ? '<i class="seg f-' + finishOf(c) + '" style="width:' + Math.min(w, 100).toFixed(2) + '%"></i>' : '';
     }).join('') : '';
     var legend = state.cards.map(function (c) {
@@ -252,48 +263,48 @@
     }).join('');
     var next = state.statements.filter(function (b) { return billInfo(b).rem > 0; }).sort(function (a, b) { return a.dueDate < b.dueDate ? -1 : 1; })[0];
     var side;
-    if (!state.cards.length) side = '<p class="eyebrow">Get started</p><p class="hn-t">Add a card to start tracking balances and due dates.</p><button class="btn accent" data-act="newcard">' + icon('plus') + 'Add your first card</button>';
+    if (!state.cards.length) side = '<p class="eyebrow">' + t('dash.getStarted') + '</p><p class="hn-t">' + t('dash.getStartedText') + '</p><button class="btn accent" data-act="newcard">' + icon('plus') + t('act.addFirstCard') + '</button>';
     else if (next) {
       var ni = billInfo(next);
-      side = '<p class="eyebrow">Next payment</p><p class="hn-amt num">' + rp(ni.rem) + '</p><p class="hn-s">' + esc(cardName(next.cardId)) + ' · ' + dshow(next.dueDate) + '</p>' +
-        '<span class="pill ' + ni.cls + '">' + dueText(ni.days) + '</span><button class="btn accent" data-act="payopen" data-id="' + next.id + '">Record payment</button>';
-    } else side = '<p class="eyebrow">Next payment</p><p class="hn-t">All clear. No open statements.</p><button class="btn glass" data-act="newbill">' + icon('plus') + 'Add statement</button>';
+      side = '<p class="eyebrow">' + t('dash.nextPayment') + '</p><p class="hn-amt num">' + rp(ni.rem) + '</p><p class="hn-s">' + esc(cardName(next.cardId)) + ' · ' + dshow(next.dueDate) + '</p>' +
+        '<span class="pill ' + ni.cls + '">' + dueText(ni.days) + '</span><button class="btn accent" data-act="payopen" data-id="' + next.id + '">' + t('act.recordPayment') + '</button>';
+    } else side = '<p class="eyebrow">' + t('dash.nextPayment') + '</p><p class="hn-t">' + t('dash.allClear') + '</p><button class="btn glass" data-act="newbill">' + icon('plus') + t('act.addStatement') + '</button>';
 
     h += '<section class="hero"><div class="hero-main">' +
-      '<div class="hero-top"><p class="eyebrow">Total balance</p><span class="hero-util ' + utilCls(t.util) + '">' + pct(t.util) + ' used</span></div>' +
-      '<p class="hero-amt num">' + rp(t.bal) + '</p>' +
-      '<p class="hero-sub"><span class="num">' + rp(t.avail) + '</span> available of <span class="num">' + rp(t.limit) + '</span></p>' +
-      '<div class="meter" role="img" aria-label="Credit utilization ' + pct(t.util) + '">' + segs + '</div>' +
+      '<div class="hero-top"><p class="eyebrow">' + t('dash.totalBalance') + '</p><span class="hero-util ' + utilCls(tt.util) + '">' + t('dash.used', { pct: pct(tt.util) }) + '</span></div>' +
+      '<p class="hero-amt num">' + rp(tt.bal) + '</p>' +
+      '<p class="hero-sub">' + t('dash.availableOf', { avail: '<span class="num">' + rp(tt.avail) + '</span>', limit: '<span class="num">' + rp(tt.limit) + '</span>' }) + '</p>' +
+      '<div class="meter" role="img" aria-label="' + t('dash.utilAria', { pct: pct(tt.util) }) + '">' + segs + '</div>' +
       (legend ? '<ul class="legend">' + legend + '</ul>' : '') +
       '</div><aside class="hero-next">' + side + '</aside></section>';
 
-    h += '<div class="stats">' + tile('Spent this month', rp(t.spent), 'Purchases in ' + new Date().toLocaleDateString('en-GB', { month: 'long' })) + tile('Still owed', rp(t.owed), 'Across open statements') +
-      tile('Due within 5 days', String(t.soon), t.soon === 1 ? 'statement' : 'statements', t.soon ? 'warn' : '') + tile('Overdue', String(t.over), t.over === 1 ? 'statement' : 'statements', t.over ? 'bad' : '') + '</div>';
+    h += '<div class="stats">' + tile(t('dash.spentMonth'), rp(tt.spent), t('dash.purchasesIn', { month: new Date().toLocaleDateString(I18N.locale, { month: 'long' }) })) + tile(t('dash.stillOwed'), rp(tt.owed), t('dash.acrossOpen')) +
+      tile(t('dash.dueWithin5'), String(tt.soon), t('dash.statementWord', { count: tt.soon }), tt.soon ? 'warn' : '') + tile(t('dash.overdue'), String(tt.over), t('dash.statementWord', { count: tt.over }), tt.over ? 'bad' : '') + '</div>';
 
     if (state.cards.length) {
-      h += '<section class="section"><div class="block-head"><h2>Your cards</h2><a class="textlink" href="#cards">Manage ' + icon('arrow') + '</a></div><div class="cardgrid">' +
+      h += '<section class="section"><div class="block-head"><h2>' + t('dash.yourCards') + '</h2><a class="textlink" href="#cards">' + t('dash.manage') + ' ' + icon('arrow') + '</a></div><div class="cardgrid">' +
         state.cards.map(function (c) { return cardVisual(c); }).join('') + '</div></section>';
     }
 
     var open = state.statements.filter(function (b) { return billInfo(b).rem > 0; }).sort(function (a, b) { return a.dueDate < b.dueDate ? -1 : 1; });
-    h += '<div class="cols"><section class="panel padded"><div class="block-head"><h2>Upcoming payments</h2>' + (open.length ? '<a class="textlink" href="#billing">All statements ' + icon('arrow') + '</a>' : '') + '</div>';
-    if (!open.length) h += '<div class="empty"><p>Nothing currently due.</p></div>';
+    h += '<div class="cols"><section class="panel padded"><div class="block-head"><h2>' + t('dash.upcoming') + '</h2>' + (open.length ? '<a class="textlink" href="#billing">' + t('dash.allStatements') + ' ' + icon('arrow') + '</a>' : '') + '</div>';
+    if (!open.length) h += '<div class="empty"><p>' + t('dash.nothingDue') + '</p></div>';
     open.slice(0, 5).forEach(function (b) {
       var i = billInfo(b);
-      h += '<div class="listrow"><div class="lr-main"><span class="lr-t">' + esc(cardName(b.cardId)) + '</span><span class="lr-s">Due ' + dshow(b.dueDate) + ' · ' + dueText(i.days) + '</span></div>' +
-        '<div class="lr-end"><span class="lr-amt num">' + rp(i.rem) + '</span><div class="btns"><span class="pill ' + i.cls + '">' + i.status + '</span><button class="btn small ghost" data-act="payopen" data-id="' + b.id + '">Pay</button></div></div></div>';
+      h += '<div class="listrow"><div class="lr-main"><span class="lr-t">' + esc(cardName(b.cardId)) + '</span><span class="lr-s">' + t('dash.dueOn', { date: dshow(b.dueDate) }) + ' · ' + dueText(i.days) + '</span></div>' +
+        '<div class="lr-end"><span class="lr-amt num">' + rp(i.rem) + '</span><div class="btns"><span class="pill ' + i.cls + '">' + statusText(i.status) + '</span><button class="btn small ghost" data-act="payopen" data-id="' + b.id + '">' + t('act.pay') + '</button></div></div></div>';
     });
-    h += '</section><section class="panel padded"><div class="block-head"><h2>Spending by category</h2></div>';
+    h += '</section><section class="panel padded"><div class="block-head"><h2>' + t('dash.byCategory') + '</h2></div>';
     var by = {}, max = 0;
     state.transactions.forEach(function (x) { if (x.type === 'Purchase') by[x.cat] = (by[x.cat] || 0) + x.amount; else if (x.type === 'Refund') by[x.cat] = (by[x.cat] || 0) - x.amount; });
     var list = Object.keys(by).map(function (k) { return [k, by[k]]; }).filter(function (p) { return p[1] > 0; }).sort(function (a, b) { return b[1] - a[1]; });
     list.forEach(function (p) { if (p[1] > max) max = p[1]; });
-    if (!list.length) h += '<div class="empty"><p>Your spending breakdown appears here once you log purchases.</p></div>';
+    if (!list.length) h += '<div class="empty"><p>' + t('dash.byCategoryEmpty') + '</p></div>';
     list.slice(0, 8).forEach(function (p) { h += '<div class="statrow"><span class="sr-k">' + esc(p[0]) + '</span><span class="num sr-v">' + rp(p[1]) + '</span><div class="bar"><i style="width:' + (p[1] / max * 100).toFixed(2) + '%"></i></div></div>'; });
     h += '</section></div>';
 
     if (state.transactions.length) {
-      h += '<section class="panel padded"><div class="block-head"><h2>Recent activity</h2><a class="textlink" href="#transactions">All transactions ' + icon('arrow') + '</a></div>';
+      h += '<section class="panel padded"><div class="block-head"><h2>' + t('dash.recent') + '</h2><a class="textlink" href="#transactions">' + t('dash.allTransactions') + ' ' + icon('arrow') + '</a></div>';
       state.transactions.slice(0, 6).forEach(function (x) {
         var credit = x.type === 'Payment' || x.type === 'Refund';
         h += '<div class="listrow"><span class="mono-av" aria-hidden="true">' + esc((x.desc || '?').charAt(0).toUpperCase()) + '</span><div class="lr-main"><span class="lr-t">' + esc(x.desc) + '</span><span class="lr-s">' + dshow(x.date) + ' · ' + esc(cardName(x.cardId)) + ' · ' + esc(x.cat) + '</span></div>' +
@@ -305,13 +316,13 @@
   }
 
   function vTransactions() {
-    if (!state.cards.length) return emptyBanner() + '<div class="panel"><div class="empty big"><p>Add a credit card before logging transactions.</p><button class="btn primary" data-act="newcard">' + icon('plus') + 'Add card</button></div></div>';
+    if (!state.cards.length) return emptyBanner() + '<div class="panel"><div class="empty big"><p>' + t('tx.needCard') + '</p><button class="btn primary" data-act="newcard">' + icon('plus') + t('act.addCard') + '</button></div></div>';
     var tp = txPart();
     return '<section class="panel txpanel">' +
-      '<div class="toolbar"><label class="search">' + icon('search') + '<span class="sr">Search</span><input id="f-q" type="search" placeholder="Search description, category or label" value="' + esc(filt.q) + '"></label>' +
-      '<label><span class="sr">Card</span><select id="f-card"><option value="">All cards</option>' + opts(state.cards, filt.card, true) + '</select></label>' +
+      '<div class="toolbar"><label class="search">' + icon('search') + '<span class="sr">' + t('common.search') + '</span><input id="f-q" type="search" placeholder="' + t('tx.searchPh') + '" value="' + esc(filt.q) + '"></label>' +
+      '<label><span class="sr">' + t('col.card') + '</span><select id="f-card"><option value="">' + t('tx.allCards') + '</option>' + opts(state.cards, filt.card, true) + '</select></label>' +
       labelFilterHtml() +
-      '<label><span class="sr">Payments</span><select id="f-pay">' + payOptions() + '</select></label></div>' +
+      '<label><span class="sr">' + t('tx.payments') + '</span><select id="f-pay">' + payOptions() + '</select></label></div>' +
       '<div class="selbar" id="txsel">' + tp.sel + '</div>' +
       '<div class="scroll"><table><thead id="txhead">' + tp.head + '</thead><tbody id="txbody">' + tp.rows + '</tbody></table></div>' +
       '<div id="txpager">' + tp.pager + '</div></section>';
@@ -321,7 +332,7 @@
   function labelFilterSummary() {
     var fl = filt.labels, picked = state.labels.filter(function (l) { return fl.indexOf(l.id) >= 0; }), none = fl.indexOf('none') >= 0;
     var n = picked.length + (none ? 1 : 0);
-    var text = !n ? 'All labels' : n === 1 ? (none ? 'No label' : picked[0].name) : n + ' labels' + (picked.length > 1 ? ' · ' + (filt.match === 'all' ? 'all' : 'any') : '');
+    var text = !n ? t('lf.allLabels') : n === 1 ? (none ? t('lf.noLabel') : picked[0].name) : t('lf.nLabels', { count: n }) + (picked.length > 1 ? ' · ' + (filt.match === 'all' ? t('lf.all') : t('lf.any')) : '');
     var dots = picked.slice(0, 4).map(function (l) { return '<i style="--c:' + esc(l.color) + '"></i>'; }).join('');
     return (dots ? '<span class="lf-dots" aria-hidden="true">' + dots + '</span>' : '') + '<span class="lf-text">' + esc(text) + '</span>';
   }
@@ -335,12 +346,12 @@
     var multi = filt.labels.filter(function (x) { return x !== 'none'; }).length > 1;
     var seg = function (m, txt) { return '<button type="button" data-act="lfmatch" data-m="' + m + '" aria-pressed="' + (filt.match === m) + '"' + (multi ? '' : ' disabled') + '>' + txt + '</button>'; };
     return '<div class="lf" id="lf">' +
-      '<button type="button" class="lf-btn' + (filt.labels.length ? ' on' : '') + '" id="lf-btn" data-act="lftoggle" aria-haspopup="true" aria-expanded="false" aria-controls="lf-pop"><span class="sr">Labels: </span><span id="lf-sum">' + labelFilterSummary() + '</span></button>' +
-      '<div class="lf-pop" id="lf-pop" role="group" aria-label="Filter by labels" hidden>' +
-        '<div class="lf-head"><span class="eyebrow">Match</span><div class="lf-seg" id="lf-seg">' + seg('any', 'Any') + seg('all', 'All') + '</div></div>' +
-        '<div class="lf-list">' + (list || '<p class="hint lf-empty">No labels yet. Create some in Settings.</p>') +
-          '<div class="lf-sep"></div>' + row('none', '<span class="lf-none">No label</span>', unl) + '</div>' +
-        '<div class="lf-foot"><button type="button" class="linkbtn" data-act="lfclear">Clear</button><button type="button" class="btn small primary" data-act="lfdone">Done</button></div>' +
+      '<button type="button" class="lf-btn' + (filt.labels.length ? ' on' : '') + '" id="lf-btn" data-act="lftoggle" aria-haspopup="true" aria-expanded="false" aria-controls="lf-pop"><span class="sr">' + t('lf.labelsPrefix') + '</span><span id="lf-sum">' + labelFilterSummary() + '</span></button>' +
+      '<div class="lf-pop" id="lf-pop" role="group" aria-label="' + t('lf.aria') + '" hidden>' +
+        '<div class="lf-head"><span class="eyebrow">' + t('lf.match') + '</span><div class="lf-seg" id="lf-seg">' + seg('any', t('lf.anyBtn')) + seg('all', t('lf.allBtn')) + '</div></div>' +
+        '<div class="lf-list">' + (list || '<p class="hint lf-empty">' + t('lf.empty') + '</p>') +
+          '<div class="lf-sep"></div>' + row('none', '<span class="lf-none">' + t('lf.noLabel') + '</span>', unl) + '</div>' +
+        '<div class="lf-foot"><button type="button" class="linkbtn" data-act="lfclear">' + t('common.clear') + '</button><button type="button" class="btn small primary" data-act="lfdone">' + t('common.done') + '</button></div>' +
       '</div></div>';
   }
   function lfOpen(open, focusBtn) {
@@ -396,9 +407,9 @@
   }
   function payOptions() {
     var pays = state.transactions.filter(function (t) { return t.type === 'Payment'; }).sort(function (a, b) { return -txAsc(a, b); });
-    var h = '<option value=""' + (!filt.pay ? ' selected' : '') + '>All activity</option><option value="out"' + (filt.pay === 'out' ? ' selected' : '') + '>Outstanding (since last payment)</option>';
+    var h = '<option value=""' + (!filt.pay ? ' selected' : '') + '>' + t('tx.allActivity') + '</option><option value="out"' + (filt.pay === 'out' ? ' selected' : '') + '>' + t('tx.outstanding') + '</option>';
     if (pays.length) {
-      h += '<optgroup label="After a specific payment">' + pays.map(function (p) {
+      h += '<optgroup label="' + t('tx.afterPayment') + '">' + pays.map(function (p) {
         var v = 'p' + p.id;
         return '<option value="' + v + '"' + (filt.pay === v ? ' selected' : '') + '>' + esc(dshow(p.date) + ' · ' + cardName(p.cardId) + ' · ' + rp(p.amount)) + '</option>';
       }).join('') + '</optgroup>';
@@ -421,20 +432,20 @@
     if (!n && filt.pay) {
       var byId = {}; state.transactions.forEach(function (t) { byId[t.id] = t; });
       var net = matchIds.reduce(function (a, id) { return a + signedAmt(byId[id]); }, 0);
-      left = '<span class="muted">' + matchIds.length + ' transaction' + (matchIds.length === 1 ? '' : 's') + ' · net <b>' + rp(net) + '</b></span>';
-    } else if (!n) left = '<span class="muted">Select rows to label in bulk or export as PDF.</span>';
+      left = '<span class="muted">' + t('tx.net', { count: t('count.transactions', { count: matchIds.length }), amount: rp(net) }) + '</span>';
+    } else if (!n) left = '<span class="muted">' + t('tx.selectHint') + '</span>';
     else {
-      left = '<b>' + n + ' selected</b>';
+      left = '<b>' + t('tx.selected', { count: n }) + '</b>';
       var pageAll = txView.pageIds.length && txView.pageIds.every(function (id) { return sel.has(id); });
-      if (pageAll && matchIds.length > txView.pageIds.length && !matchIds.every(function (id) { return sel.has(id); })) left += ' <button type="button" class="linkbtn" data-act="selmatch">Select all ' + matchIds.length + ' matching</button>';
-      left += ' <button type="button" class="linkbtn" data-act="selclear">Clear</button>';
+      if (pageAll && matchIds.length > txView.pageIds.length && !matchIds.every(function (id) { return sel.has(id); })) left += ' <button type="button" class="linkbtn" data-act="selmatch">' + t('tx.selectAllMatching', { count: matchIds.length }) + '</button>';
+      left += ' <button type="button" class="linkbtn" data-act="selclear">' + t('common.clear') + '</button>';
     }
     var dis = n ? '' : ' disabled';
     var lopts = state.labels.map(function (l) { return '<option value="' + l.id + '">' + esc(l.name) + '</option>'; }).join('');
     return '<div class="selinfo" aria-live="polite">' + left + '</div><div class="selact">' +
-      '<select data-bulk="add" aria-label="Add a label to the selected transactions"' + dis + '><option value="">Add label…</option>' + lopts + '</select>' +
-      '<select data-bulk="remove" aria-label="Remove a label from the selected transactions"' + dis + '><option value="">Remove label…</option>' + lopts + '</select>' +
-      '<button type="button" class="btn small ghost" data-act="exportpdf"' + dis + '>' + icon('file') + 'Export PDF' + (n ? ' (' + n + ')' : '') + '</button></div>';
+      '<select data-bulk="add" aria-label="' + t('tx.addLabelAria') + '"' + dis + '><option value="">' + t('tx.addLabel') + '</option>' + lopts + '</select>' +
+      '<select data-bulk="remove" aria-label="' + t('tx.removeLabelAria') + '"' + dis + '><option value="">' + t('tx.removeLabel') + '</option>' + lopts + '</select>' +
+      '<button type="button" class="btn small ghost" data-act="exportpdf"' + dis + '>' + icon('file') + t('tx.exportPdf') + (n ? ' (' + n + ')' : '') + '</button></div>';
   }
   function txPart() {
     var all = txFiltered(), list = sortList('tx', all, txSortVal), info = paged('tx', list);
@@ -442,14 +453,15 @@
     txView.matchIds = list.map(function (t) { return t.id; });
     var pageAll = txView.pageIds.length && txView.pageIds.every(function (id) { return sel.has(id); });
     var pageSome = txView.pageIds.some(function (id) { return sel.has(id); });
-    var head = sortHead('tx', TX_COLS, '<th scope="col" class="chk"><input type="checkbox" id="selpage" aria-label="Select all rows on this page"' + (pageAll ? ' checked' : '') + (txView.pageIds.length ? '' : ' disabled') + '></th>', '<th scope="col"><span class="sr">Actions</span></th>');
-    if (!list.length) return { head: head, sel: selHtml(), rows: '<tr><td colspan="8" class="empty">No matching transactions.</td></tr>', pager: '', some: false };
+    var head = sortHead('tx', TX_COLS, '<th scope="col" class="chk"><input type="checkbox" id="selpage" aria-label="' + t('tx.selectPageAria') + '"' + (pageAll ? ' checked' : '') + (txView.pageIds.length ? '' : ' disabled') + '></th>', '<th scope="col"><span class="sr">' + t('common.actions') + '</span></th>');
+    if (!list.length) return { head: head, sel: selHtml(), rows: '<tr><td colspan="8" class="empty">' + t('tx.noMatch') + '</td></tr>', pager: '', some: false };
+    // Row callbacks shadow t() with the transaction; helpers they call (te, typeText, rowActs) use the outer t().
     var rows = info.items.map(function (t) {
       var cls = t.type === 'Payment' ? 't-payment' : t.type === 'Refund' ? 't-refund' : t.type === 'Fee/Interest' ? 't-fee' : 't-purchase';
       var credit = t.type === 'Payment' || t.type === 'Refund';
       var on = sel.has(t.id);
-      return '<tr class="' + (on ? 'selected' : '') + '"><td class="chk"><input type="checkbox" data-sel="' + t.id + '" aria-label="Select ' + esc(t.desc) + '"' + (on ? ' checked' : '') + '></td>' +
-        '<td class="nowrap">' + dshow(t.date) + '</td><td class="muted nowrap">' + esc(cardName(t.cardId)) + '</td><td class="desc"><span class="d">' + esc(t.desc) + '</span>' + chipsFor(t) + '</td><td class="muted">' + esc(t.cat) + '</td><td><span class="type ' + cls + '">' + esc(t.type) + '</span></td><td class="num amt' + (credit ? ' credit' : '') + '">' + (credit ? '−' : '') + rp(t.amount) + '</td>' +
+      return '<tr class="' + (on ? 'selected' : '') + '"><td class="chk"><input type="checkbox" data-sel="' + t.id + '" aria-label="' + te('tx.selectRowAria', { name: t.desc }) + '"' + (on ? ' checked' : '') + '></td>' +
+        '<td class="nowrap">' + dshow(t.date) + '</td><td class="muted nowrap">' + esc(cardName(t.cardId)) + '</td><td class="desc"><span class="d">' + esc(t.desc) + '</span>' + chipsFor(t) + '</td><td class="muted">' + esc(t.cat) + '</td><td><span class="type ' + cls + '">' + esc(typeText(t.type)) + '</span></td><td class="num amt' + (credit ? ' credit' : '') + '">' + (credit ? '−' : '') + rp(t.amount) + '</td>' +
         '<td class="acts">' + rowActs('tx' + t.id, t.id, 'edittx', 'deltx') + '</td></tr>';
     }).join('');
     return { head: head, sel: selHtml(), rows: rows, pager: pagerHtml('tx', info), some: pageSome && !pageAll };
@@ -465,20 +477,20 @@
     Array.prototype.forEach.call(btns, function (b) { b.disabled = n >= MAX_TX_LABELS && b.getAttribute('aria-pressed') !== 'true'; });
   }
   function exportPdf() {
-    if (!sel.size) { toast('Select at least one transaction first.'); return; }
+    if (!sel.size) { toast(t('tx.selectFirst')); return; }
     var ids = sortList('tx', state.transactions, txSortVal).filter(function (t) { return sel.has(t.id); }).map(function (t) { return t.id; });
-    act(function () { return download('POST', '/api/export.pdf', { ids: ids }, 'transaksi-' + todayISO() + '.pdf'); },
-      'PDF ready: ' + ids.length + ' transaction' + (ids.length === 1 ? '' : 's'));
+    act(function () { return download('POST', '/api/export.pdf', { ids: ids, lang: I18N.lang }, 'transaksi-' + todayISO() + '.pdf'); },
+      t('tx.pdfReady', { count: ids.length }));
   }
 
   function vCards() {
     var h = emptyBanner();
     if (state.cards.length) h += '<div class="cardgrid">' + state.cards.map(function (c) { return cardVisual(c, true); }).join('') + '</div>';
-    h += '<section class="panel"><div class="scroll"><table><thead><tr><th scope="col">Card</th><th scope="col">Last 4</th><th scope="col" class="num">Limit</th><th scope="col">Closes / Due</th><th scope="col" class="num">Annual fee</th><th scope="col" class="num">Balance</th><th scope="col" class="num">Utilization</th><th scope="col"><span class="sr">Actions</span></th></tr></thead><tbody>';
-    if (!state.cards.length) h += '<tr><td colspan="8" class="empty">No cards added yet.</td></tr>';
+    h += '<section class="panel"><div class="scroll"><table><thead><tr><th scope="col">' + t('col.card') + '</th><th scope="col">' + t('col.last4') + '</th><th scope="col" class="num">' + t('col.limit') + '</th><th scope="col">' + t('col.closesDue') + '</th><th scope="col" class="num">' + t('col.fee') + '</th><th scope="col" class="num">' + t('col.bal') + '</th><th scope="col" class="num">' + t('col.util') + '</th><th scope="col"><span class="sr">' + t('common.actions') + '</span></th></tr></thead><tbody>';
+    if (!state.cards.length) h += '<tr><td colspan="8" class="empty">' + t('cards.none') + '</td></tr>';
     state.cards.forEach(function (c) {
       var bl = balance(c.id), u = c.limit ? bl / c.limit : 0, n = state.transactions.filter(function (tx) { return tx.cardId === c.id; }).length;
-      h += '<tr><td><span class="strong">' + esc(c.name) + '</span><div class="muted small">' + esc(c.issuer) + '</div>' + (confirmDel === 'card' + c.id ? '<div class="warntext">Also deletes ' + n + ' transaction' + (n === 1 ? '' : 's') + ' and its statements.</div>' : '') + '</td><td class="mono">' + esc(c.last4 || '—') + '</td><td class="num">' + rp(c.limit) + '</td><td class="nowrap">Day ' + esc(c.closeDay || '—') + ' / Day ' + esc(c.dueDay || '—') + '</td><td class="num muted">' + rp(c.fee) + '</td><td class="num strong">' + rp(bl) + '</td>' +
+      h += '<tr><td><span class="strong">' + esc(c.name) + '</span><div class="muted small">' + esc(c.issuer) + '</div>' + (confirmDel === 'card' + c.id ? '<div class="warntext">' + t('cards.alsoDeletes', { count: n }) + '</div>' : '') + '</td><td class="mono">' + esc(c.last4 || '—') + '</td><td class="num">' + rp(c.limit) + '</td><td class="nowrap">' + te('cards.day', { day: String(c.closeDay || '—') }) + ' / ' + te('cards.day', { day: String(c.dueDay || '—') }) + '</td><td class="num muted">' + rp(c.fee) + '</td><td class="num strong">' + rp(bl) + '</td>' +
         '<td class="num"><span class="pill ' + utilCls(u) + '">' + pct(u) + '</span></td>' +
         '<td class="acts">' + rowActs('card' + c.id, c.id, 'editcard', 'delcard') + '</td></tr>';
     });
@@ -486,7 +498,7 @@
   }
 
   function vBilling() {
-    if (!state.cards.length) return emptyBanner() + '<div class="panel"><div class="empty big"><p>Add a card first, then track monthly statements here.</p><button class="btn primary" data-act="newcard">' + icon('plus') + 'Add card</button></div></div>';
+    if (!state.cards.length) return emptyBanner() + '<div class="panel"><div class="empty big"><p>' + t('bill.needCard') + '</p><button class="btn primary" data-act="newcard">' + icon('plus') + t('act.addCard') + '</button></div></div>';
     var bp = billPart();
     return '<section class="panel">' +
       '<div class="scroll"><table><thead id="billhead">' + bp.head + '</thead><tbody id="billbody">' + bp.rows + '</tbody></table></div>' +
@@ -494,12 +506,12 @@
   }
   function billPart() {
     var list = sortList('bill', state.statements, billSortVal), binfo = paged('bill', list), h = '';
-    var head = sortHead('bill', BILL_COLS, '', '<th scope="col"><span class="sr">Actions</span></th>');
-    if (!state.statements.length) h += '<tr><td colspan="9" class="empty">No statements recorded yet.</td></tr>';
+    var head = sortHead('bill', BILL_COLS, '', '<th scope="col"><span class="sr">' + t('common.actions') + '</span></th>');
+    if (!state.statements.length) h += '<tr><td colspan="9" class="empty">' + t('bill.none') + '</td></tr>';
     binfo.items.forEach(function (b) {
       var i = billInfo(b);
-      h += '<tr><td><span class="strong">' + esc(cardName(b.cardId)) + '</span></td><td class="nowrap">' + dshow(b.stmtDate) + '</td><td class="nowrap">' + dshow(b.dueDate) + (i.rem > 0 ? '<div class="muted small">' + dueText(i.days) + '</div>' : '') + '</td><td class="num">' + rp(b.stmtBal) + '</td><td class="num muted">' + rp(b.minDue) + '</td><td class="num">' + rp(b.paid) + (b.paidDate ? '<div class="muted small">' + dshow(b.paidDate) + '</div>' : '') + '</td><td class="num strong">' + rp(i.rem) + '</td><td><span class="pill ' + i.cls + '">' + i.status + '</span></td>' +
-        '<td class="acts">' + rowActs('bill' + b.id, b.id, null, 'delbill', i.rem > 0 ? '<button class="btn small primary" data-act="payopen" data-id="' + b.id + '">Record payment</button>' : '') + '</td></tr>';
+      h += '<tr><td><span class="strong">' + esc(cardName(b.cardId)) + '</span></td><td class="nowrap">' + dshow(b.stmtDate) + '</td><td class="nowrap">' + dshow(b.dueDate) + (i.rem > 0 ? '<div class="muted small">' + dueText(i.days) + '</div>' : '') + '</td><td class="num">' + rp(b.stmtBal) + '</td><td class="num muted">' + rp(b.minDue) + '</td><td class="num">' + rp(b.paid) + (b.paidDate ? '<div class="muted small">' + dshow(b.paidDate) + '</div>' : '') + '</td><td class="num strong">' + rp(i.rem) + '</td><td><span class="pill ' + i.cls + '">' + statusText(i.status) + '</span></td>' +
+        '<td class="acts">' + rowActs('bill' + b.id, b.id, null, 'delbill', i.rem > 0 ? '<button class="btn small primary" data-act="payopen" data-id="' + b.id + '">' + t('bill.payBtn') + '</button>' : '') + '</td></tr>';
     });
     return { head: head, rows: h, pager: pagerHtml('bill', binfo) };
   }
@@ -508,58 +520,58 @@
 
   function vSettings() {
     var h = '<div class="settings-grid">';
-    h += '<section class="panel padded settings"><div class="s-head"><h2>Categories</h2><p class="hint">Removing a category does not change existing transactions.</p></div><div class="chips">';
-    state.categories.forEach(function (c) { h += '<span class="chip">' + esc(c.name) + '<button type="button" data-act="delcat" data-id="' + c.id + '" aria-label="Remove ' + esc(c.name) + '">' + icon('x') + '</button></span>'; });
-    h += '</div><form class="inline-form" id="catform"><div class="grow"><label for="cat-name">New category</label><input id="cat-name" type="text" required maxlength="40" placeholder="e.g. Pets"></div><button class="btn primary" type="submit">Add</button></form></section>';
+    h += '<section class="panel padded settings"><div class="s-head"><h2>' + t('set.categories') + '</h2><p class="hint">' + t('set.categoriesHint') + '</p></div><div class="chips">';
+    state.categories.forEach(function (c) { h += '<span class="chip">' + esc(c.name) + '<button type="button" data-act="delcat" data-id="' + c.id + '" aria-label="' + te('set.removeAria', { name: c.name }) + '">' + icon('x') + '</button></span>'; });
+    h += '</div><form class="inline-form" id="catform"><div class="grow"><label for="cat-name">' + t('set.newCategory') + '</label><input id="cat-name" type="text" required maxlength="40" placeholder="' + t('set.categoryPh') + '"></div><button class="btn primary" type="submit">' + t('common.add') + '</button></form></section>';
 
-    h += '<section class="panel padded settings"><div class="s-head"><h2>Labels</h2><p class="hint">Tag transactions with up to ' + MAX_TX_LABELS + ' color labels.</p></div><div class="lbllist">';
+    h += '<section class="panel padded settings"><div class="s-head"><h2>' + t('set.labels') + '</h2><p class="hint">' + t('set.labelsHint', { max: MAX_TX_LABELS }) + '</p></div><div class="lbllist">';
     state.labels.forEach(function (l) {
       var n = state.transactions.filter(function (t) { return (t.labels || []).indexOf(l.id) >= 0; }).length;
-      h += '<div class="lblrow">' + chip(l) + '<span class="muted small">' + n + ' transaction' + (n === 1 ? '' : 's') + '</span>' +
-        (confirmDel === 'lbl' + l.id ? '<span class="warntext">Removes it from ' + n + ' transaction' + (n === 1 ? '' : 's') + '.</span>' : '<span></span>') + rowActs('lbl' + l.id, l.id, null, 'dellbl') + '</div>';
+      h += '<div class="lblrow">' + chip(l) + '<span class="muted small">' + t('count.transactions', { count: n }) + '</span>' +
+        (confirmDel === 'lbl' + l.id ? '<span class="warntext">' + t('set.removesFrom', { count: n }) + '</span>' : '<span></span>') + rowActs('lbl' + l.id, l.id, null, 'dellbl') + '</div>';
     });
-    if (!state.labels.length) h += '<p class="hint">No labels created yet.</p>';
-    h += '</div><form class="inline-form" id="lblform"><div class="grow"><label for="lbl-name">New label</label><input id="lbl-name" type="text" required maxlength="24" placeholder="e.g. Reimbursable"></div>' +
-      '<fieldset class="swatches"><legend>Color</legend>' + LABEL_COLORS.map(function (c, i) { return '<label class="swatch"><input type="radio" name="lblcolor" value="' + c[0] + '"' + (i === 0 ? ' checked' : '') + '><span class="dot" style="background:' + c[0] + '"></span><span class="sr">' + c[1] + '</span></label>'; }).join('') + '</fieldset>' +
-      '<button class="btn primary" type="submit">Add</button></form></section>';
+    if (!state.labels.length) h += '<p class="hint">' + t('set.noLabels') + '</p>';
+    h += '</div><form class="inline-form" id="lblform"><div class="grow"><label for="lbl-name">' + t('set.newLabel') + '</label><input id="lbl-name" type="text" required maxlength="24" placeholder="' + t('set.labelPh') + '"></div>' +
+      '<fieldset class="swatches"><legend>' + t('set.color') + '</legend>' + LABEL_COLORS.map(function (c, i) { return '<label class="swatch"><input type="radio" name="lblcolor" value="' + c[0] + '"' + (i === 0 ? ' checked' : '') + '><span class="dot" style="background:' + c[0] + '"></span><span class="sr">' + t('color.' + c[1]) + '</span></label>'; }).join('') + '</fieldset>' +
+      '<button class="btn primary" type="submit">' + t('common.add') + '</button></form></section>';
 
-    h += '<section class="panel padded settings"><div class="s-head"><h2>Change PIN</h2><p class="hint">Changing your PIN signs you out on other devices.</p></div><form class="stack" id="pinform">' +
-      pinField('pin-cur', 'Current PIN', 'current-password') + pinField('pin-new', 'New PIN', 'new-password') + pinField('pin-new2', 'Confirm new PIN', 'new-password') +
-      '<div><button class="btn primary" type="submit">' + icon('lock') + 'Change PIN</button></div></form></section>';
+    h += '<section class="panel padded settings"><div class="s-head"><h2>' + t('set.changePin') + '</h2><p class="hint">' + t('set.changePinHint') + '</p></div><form class="stack" id="pinform">' +
+      pinField('pin-cur', t('auth.currentPin'), 'current-password') + pinField('pin-new', t('auth.newPin'), 'new-password') + pinField('pin-new2', t('auth.confirmNewPin'), 'new-password') +
+      '<div><button class="btn primary" type="submit">' + icon('lock') + t('set.changePin') + '</button></div></form></section>';
 
-    h += '<section class="panel padded settings"><div class="s-head"><h2>Data &amp; backup</h2><p class="hint">Export your transactions as CSV, or reset your account.</p></div><div class="btns"><button class="btn ghost" type="button" data-act="exportcsv">' + icon('download') + 'Export transactions (CSV)</button>' +
-      (state.cards.length ? '' : '<button class="btn ghost" data-act="demo">Load sample data</button>') + '</div>' +
-      '<div class="danger-zone">' + (confirmDel === 'reset' ? '<span class="warntext">Deletes all cards, transactions and statements. This cannot be undone.</span><div class="btns"><button class="btn ghost" data-act="cancelconfirm">Cancel</button><button class="btn danger" data-act="reset">Confirm delete</button></div>' : '<span class="muted small">Permanently remove all cards, transactions and statements.</span><button class="btn ghost warnlink" data-act="reset">Delete all my data</button>') + '</div></section>';
+    h += '<section class="panel padded settings"><div class="s-head"><h2>' + esc(t('set.data')) + '</h2><p class="hint">' + t('set.dataHint') + '</p></div><div class="btns"><button class="btn ghost" type="button" data-act="exportcsv">' + icon('download') + t('set.exportCsv') + '</button>' +
+      (state.cards.length ? '' : '<button class="btn ghost" data-act="demo">' + t('act.loadSample') + '</button>') + '</div>' +
+      '<div class="danger-zone">' + (confirmDel === 'reset' ? '<span class="warntext">' + t('set.resetWarn') + '</span><div class="btns"><button class="btn ghost" data-act="cancelconfirm">' + t('common.cancel') + '</button><button class="btn danger" data-act="reset">' + t('common.confirmDelete') + '</button></div>' : '<span class="muted small">' + t('set.resetHint') + '</span><button class="btn ghost warnlink" data-act="reset">' + t('set.resetBtn') + '</button>') + '</div></section>';
     return h + '</div>';
   }
 
   // 6-digit numeric PIN field; masked like a password but shows the number pad on phones.
   function pinField(id, label, autocomplete) {
-    return '<div><label for="' + id + '">' + label + '</label><input id="' + id + '" class="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="' + autocomplete + '" title="6 digits" placeholder="••••••" required></div>';
+    return '<div><label for="' + id + '">' + label + '</label><input id="' + id + '" class="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="' + autocomplete + '" title="' + t('auth.sixDigits') + '" placeholder="••••••" required></div>';
   }
   function brandMark() { return '<span class="brand-mark" aria-hidden="true"><i></i></span>'; }
   function brand() { return '<div class="brand">' + brandMark() + '<span class="brand-name">Kartu Kredit<span>Tracker</span></span></div>'; }
   function authShell(inner) {
-    return '<div class="auth-wrap"><div class="auth-art" aria-hidden="true"><div class="art-card a1"></div><div class="art-card a2"></div><div class="art-copy"><p class="eyebrow">Private · Self-hosted</p><p class="art-title"><span>Every card, every statement,</span> <span>in one quiet place.</span></p></div></div>' +
-      '<div class="auth-pane"><div class="auth-top">' + brand() + '<div class="auth-tools">' + hubLink() + themeBtn('compact') + '</div></div><div class="auth">' + inner + '</div><p class="auth-foot">' + icon('lock') + 'Your data stays on your own server.</p></div></div>';
+    return '<div class="auth-wrap"><div class="auth-art" aria-hidden="true"><div class="art-card a1"></div><div class="art-card a2"></div><div class="art-copy"><p class="eyebrow">' + t('auth.eyebrow') + '</p><p class="art-title"><span>' + t('auth.tag1') + '</span> <span>' + t('auth.tag2') + '</span></p></div></div>' +
+      '<div class="auth-pane"><div class="auth-top">' + brand() + '<div class="auth-tools">' + hubLink() + themeBtn('compact') + langBtn() + '</div></div><div class="auth">' + inner + '</div><p class="auth-foot">' + icon('lock') + t('auth.foot') + '</p></div></div>';
   }
   function vLogin() {
     var create = authStatus === 'create', migrate = authStatus === 'migrate';
-    var h = '<h1>' + (create ? 'Create your PIN' : migrate ? 'Choose your PIN' : 'Welcome back') + '</h1>' +
-      '<p class="hint">' + (create ? 'Choose a 6-digit PIN to protect your data.' : migrate ? 'Sign-in now uses a 6-digit PIN instead of a password. Set one to continue.' : 'Enter your 6-digit PIN to unlock.') + '</p>' +
+    var h = '<h1>' + t(create ? 'auth.createTitle' : migrate ? 'auth.chooseTitle' : 'auth.welcome') + '</h1>' +
+      '<p class="hint">' + t(create ? 'auth.createHint' : migrate ? 'auth.migrateHint' : 'auth.unlockHint') + '</p>' +
       '<form class="stack" id="authform">';
-    if (migrate) h += '<div><label for="a-cur">Old password</label><input id="a-cur" type="password" autocomplete="current-password" required maxlength="200"></div>';
-    if (create || migrate) h += pinField('a-pin', 'New PIN', 'new-password') + pinField('a-pin2', 'Confirm PIN', 'new-password');
-    else h += pinField('a-pin', 'PIN', 'current-password');
-    return authShell(h + '<button class="btn primary block" type="submit">' + (create || migrate ? 'Save PIN' : 'Unlock') + icon('arrow') + '</button></form>');
+    if (migrate) h += '<div><label for="a-cur">' + t('auth.oldPassword') + '</label><input id="a-cur" type="password" autocomplete="current-password" required maxlength="200"></div>';
+    if (create || migrate) h += pinField('a-pin', t('auth.newPin'), 'new-password') + pinField('a-pin2', t('auth.confirmPin'), 'new-password');
+    else h += pinField('a-pin', t('auth.pin'), 'current-password');
+    return authShell(h + '<button class="btn primary block" type="submit">' + t(create || migrate ? 'auth.savePin' : 'auth.unlock') + icon('arrow') + '</button></form>');
   }
   function vSetPin() {
-    return authShell('<h1>Choose your PIN</h1><p class="hint">Sign-in now uses a 6-digit PIN instead of a password. Set one to continue.</p>' +
+    return authShell('<h1>' + t('auth.chooseTitle') + '</h1><p class="hint">' + t('auth.migrateHint') + '</p>' +
       '<form class="stack" id="pinform">' +
-      '<div><label for="pin-cur">Old password</label><input id="pin-cur" type="password" autocomplete="current-password" required maxlength="200"></div>' +
-      pinField('pin-new', 'New PIN', 'new-password') + pinField('pin-new2', 'Confirm PIN', 'new-password') +
-      '<button class="btn primary block" type="submit">Save PIN' + icon('arrow') + '</button></form>' +
-      '<button class="linkbtn center" type="button" data-act="logout">Sign out</button>');
+      '<div><label for="pin-cur">' + t('auth.oldPassword') + '</label><input id="pin-cur" type="password" autocomplete="current-password" required maxlength="200"></div>' +
+      pinField('pin-new', t('auth.newPin'), 'new-password') + pinField('pin-new2', t('auth.confirmPin'), 'new-password') +
+      '<button class="btn primary block" type="submit">' + t('auth.savePin') + icon('arrow') + '</button></form>' +
+      '<button class="linkbtn center" type="button" data-act="logout">' + t('auth.signOut') + '</button>');
   }
 
   /* ---------- Modal / bottom-sheet editors ---------- */
@@ -586,7 +598,7 @@
     opener = fromEl || document.activeElement;
     var layer = $('#layer');
     if (!layer) return;
-    layer.innerHTML = '<div class="scrim" id="scrim"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title"><div class="sheet-head"><h2 id="sheet-title">' + title + '</h2><button type="button" class="iconbtn" data-act="closesheet" aria-label="Close">' + icon('x') + '</button></div>' + html + '</div></div>';
+    layer.innerHTML = '<div class="scrim" id="scrim"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title"><div class="sheet-head"><h2 id="sheet-title">' + title + '</h2><button type="button" class="iconbtn" data-act="closesheet" aria-label="' + t('common.close') + '">' + icon('x') + '</button></div>' + html + '</div></div>';
     $('#scrim').addEventListener('mousedown', function (e) { if (e.target.id === 'scrim') closeSheet(); });
     document.addEventListener('keydown', onSheetKey);
     document.body.classList.add('locked');
@@ -594,7 +606,7 @@
     if (first) first.focus();
   }
   function sheetActions(label, editId) {
-    return '<div class="actions"><button class="btn ghost" type="button" data-act="closesheet">Cancel</button><button class="btn primary" type="submit"' + (editId != null ? ' data-editid="' + editId + '"' : '') + '>' + label + '</button></div>';
+    return '<div class="actions"><button class="btn ghost" type="button" data-act="closesheet">' + t('common.cancel') + '</button><button class="btn primary" type="submit"' + (editId != null ? ' data-editid="' + editId + '"' : '') + '>' + label + '</button></div>';
   }
 
   function openTxSheet(id, fromEl) {
@@ -602,16 +614,16 @@
     var d = e || { date: todayISO(), cardId: state.cards[0].id, desc: '', cat: state.categories.length ? state.categories[0].name : 'Other', type: 'Purchase', amount: '', labels: [] };
     var picked = d.labels || [];
     var html = '<form id="txform"><div class="fields">' +
-      '<div class="full"><label for="tx-amt">Amount (Rp)</label><input id="tx-amt" class="amount-in" type="number" min="0" step="1" inputmode="numeric" required placeholder="250000" value="' + esc(d.amount) + '"></div>' +
-      '<div class="full"><label for="tx-desc">Description</label><input id="tx-desc" type="text" required maxlength="200" placeholder="e.g. Superindo, Tokopedia" value="' + esc(d.desc) + '"></div>' +
-      '<div><label for="tx-date">Date</label><input id="tx-date" type="date" required value="' + esc(d.date) + '"></div>' +
-      '<div><label for="tx-card">Card</label><select id="tx-card">' + opts(state.cards, d.cardId, true) + '</select></div>' +
-      '<div><label for="tx-cat">Category</label><select id="tx-cat">' + opts(catNames(d.cat), d.cat) + '</select></div>' +
-      '<div><label for="tx-type">Type</label><select id="tx-type">' + opts(TYPES, d.type) + '</select></div>' +
-      '<div class="lblpick full" id="tx-labels" role="group" aria-label="Labels"><span class="lblpick-title">Labels <span class="muted">· up to ' + MAX_TX_LABELS + '</span></span><div class="lblpick-list">' +
-      (state.labels.length ? state.labels.map(function (l) { return '<button type="button" class="lblbtn" data-act="togglelbl" data-id="' + l.id + '" aria-pressed="' + (picked.indexOf(l.id) >= 0) + '" style="--c:' + esc(l.color) + '">' + esc(l.name) + '</button>'; }).join('') : '<span class="hint">No labels yet. Create some in Settings.</span>') + '</div></div>' +
-      '</div>' + sheetActions(e ? 'Save changes' : 'Add transaction', e ? e.id : null) + '</form>';
-    showSheet(e ? 'Edit transaction' : 'New transaction', html, e ? '#tx-desc' : '#tx-amt', fromEl);
+      '<div class="full"><label for="tx-amt">' + t('sheet.amountRp') + '</label><input id="tx-amt" class="amount-in" type="number" min="0" step="1" inputmode="numeric" required placeholder="250000" value="' + esc(d.amount) + '"></div>' +
+      '<div class="full"><label for="tx-desc">' + t('col.desc') + '</label><input id="tx-desc" type="text" required maxlength="200" placeholder="' + t('sheet.descPh') + '" value="' + esc(d.desc) + '"></div>' +
+      '<div><label for="tx-date">' + t('col.date') + '</label><input id="tx-date" type="date" required value="' + esc(d.date) + '"></div>' +
+      '<div><label for="tx-card">' + t('col.card') + '</label><select id="tx-card">' + opts(state.cards, d.cardId, true) + '</select></div>' +
+      '<div><label for="tx-cat">' + t('col.cat') + '</label><select id="tx-cat">' + opts(catNames(d.cat), d.cat) + '</select></div>' +
+      '<div><label for="tx-type">' + t('col.type') + '</label><select id="tx-type">' + TYPES.map(function (x) { return '<option value="' + esc(x) + '"' + (x === d.type ? ' selected' : '') + '>' + esc(typeText(x)) + '</option>'; }).join('') + '</select></div>' +
+      '<div class="lblpick full" id="tx-labels" role="group" aria-label="' + t('sheet.labels') + '"><span class="lblpick-title">' + t('sheet.labels') + ' <span class="muted">' + t('sheet.upTo', { max: MAX_TX_LABELS }) + '</span></span><div class="lblpick-list">' +
+      (state.labels.length ? state.labels.map(function (l) { return '<button type="button" class="lblbtn" data-act="togglelbl" data-id="' + l.id + '" aria-pressed="' + (picked.indexOf(l.id) >= 0) + '" style="--c:' + esc(l.color) + '">' + esc(l.name) + '</button>'; }).join('') : '<span class="hint">' + t('lf.empty') + '</span>') + '</div></div>' +
+      '</div>' + sheetActions(t(e ? 'common.saveChanges' : 'act.addTransaction'), e ? e.id : null) + '</form>';
+    showSheet(t(e ? 'sheet.editTx' : 'sheet.newTx'), html, e ? '#tx-desc' : '#tx-amt', fromEl);
     syncPick();
   }
 
@@ -619,26 +631,26 @@
     var e = id ? cardOf(id) : null;
     var d = e || { name: '', issuer: '', last4: '', limit: '', closeDay: '', dueDay: '', fee: 0 };
     var html = '<form id="cardform"><div class="fields">' +
-      '<div class="full"><label for="c-name">Card name</label><input id="c-name" type="text" required maxlength="120" placeholder="e.g. BCA Visa Everyday" value="' + esc(d.name) + '"></div>' +
-      '<div><label for="c-issuer">Issuer</label><input id="c-issuer" type="text" maxlength="120" placeholder="e.g. BCA" value="' + esc(d.issuer) + '"></div>' +
-      '<div><label for="c-last4">Last 4 digits</label><input id="c-last4" type="text" maxlength="4" inputmode="numeric" pattern="[0-9]{4}" placeholder="1234" value="' + esc(d.last4) + '"></div>' +
-      '<div class="full"><label for="c-limit">Credit limit (Rp)</label><input id="c-limit" type="number" min="0" required placeholder="50000000" value="' + esc(d.limit) + '"></div>' +
-      '<div><label for="c-close">Statement closing day</label><input id="c-close" type="number" min="1" max="31" placeholder="1–31" value="' + esc(d.closeDay == null ? '' : d.closeDay) + '"></div>' +
-      '<div><label for="c-due">Payment due day</label><input id="c-due" type="number" min="1" max="31" placeholder="1–31" value="' + esc(d.dueDay == null ? '' : d.dueDay) + '"></div>' +
-      '<div class="full"><label for="c-fee">Annual fee (Rp)</label><input id="c-fee" type="number" min="0" placeholder="0" value="' + esc(d.fee) + '"></div>' +
-      '</div>' + sheetActions(e ? 'Save changes' : 'Add card', e ? e.id : null) + '</form>';
-    showSheet(e ? 'Edit card' : 'New card', html, '#c-name', fromEl);
+      '<div class="full"><label for="c-name">' + t('sheet.cardName') + '</label><input id="c-name" type="text" required maxlength="120" placeholder="' + t('sheet.cardNamePh') + '" value="' + esc(d.name) + '"></div>' +
+      '<div><label for="c-issuer">' + t('sheet.issuer') + '</label><input id="c-issuer" type="text" maxlength="120" placeholder="' + t('sheet.issuerPh') + '" value="' + esc(d.issuer) + '"></div>' +
+      '<div><label for="c-last4">' + t('sheet.last4') + '</label><input id="c-last4" type="text" maxlength="4" inputmode="numeric" pattern="[0-9]{4}" placeholder="1234" value="' + esc(d.last4) + '"></div>' +
+      '<div class="full"><label for="c-limit">' + t('sheet.limit') + '</label><input id="c-limit" type="number" min="0" required placeholder="50000000" value="' + esc(d.limit) + '"></div>' +
+      '<div><label for="c-close">' + t('sheet.closeDay') + '</label><input id="c-close" type="number" min="1" max="31" placeholder="1–31" value="' + esc(d.closeDay == null ? '' : d.closeDay) + '"></div>' +
+      '<div><label for="c-due">' + t('sheet.dueDay') + '</label><input id="c-due" type="number" min="1" max="31" placeholder="1–31" value="' + esc(d.dueDay == null ? '' : d.dueDay) + '"></div>' +
+      '<div class="full"><label for="c-fee">' + t('sheet.fee') + '</label><input id="c-fee" type="number" min="0" placeholder="0" value="' + esc(d.fee) + '"></div>' +
+      '</div>' + sheetActions(t(e ? 'common.saveChanges' : 'act.addCard'), e ? e.id : null) + '</form>';
+    showSheet(t(e ? 'sheet.editCard' : 'sheet.newCard'), html, '#c-name', fromEl);
   }
 
   function openBillSheet(fromEl) {
     var html = '<form id="billform"><div class="fields">' +
-      '<div class="full"><label for="b-card">Card</label><select id="b-card">' + opts(state.cards, state.cards[0].id, true) + '</select></div>' +
-      '<div><label for="b-stmt">Statement date</label><input id="b-stmt" type="date" required value="' + todayISO() + '"></div>' +
-      '<div><label for="b-due">Payment due date</label><input id="b-due" type="date" required value="' + addDays(20) + '"></div>' +
-      '<div><label for="b-bal">Statement balance (Rp)</label><input id="b-bal" type="number" min="0" step="1" required placeholder="3500000"></div>' +
-      '<div><label for="b-min">Minimum due (Rp)</label><input id="b-min" type="number" min="0" step="1" placeholder="175000"></div>' +
-      '</div>' + sheetActions('Add statement') + '</form>';
-    showSheet('New statement', html, '#b-bal', fromEl);
+      '<div class="full"><label for="b-card">' + t('col.card') + '</label><select id="b-card">' + opts(state.cards, state.cards[0].id, true) + '</select></div>' +
+      '<div><label for="b-stmt">' + t('sheet.stmtDate') + '</label><input id="b-stmt" type="date" required value="' + todayISO() + '"></div>' +
+      '<div><label for="b-due">' + t('sheet.dueDate') + '</label><input id="b-due" type="date" required value="' + addDays(20) + '"></div>' +
+      '<div><label for="b-bal">' + t('sheet.stmtBal') + '</label><input id="b-bal" type="number" min="0" step="1" required placeholder="3500000"></div>' +
+      '<div><label for="b-min">' + t('sheet.minDue') + '</label><input id="b-min" type="number" min="0" step="1" placeholder="175000"></div>' +
+      '</div>' + sheetActions(t('act.addStatement')) + '</form>';
+    showSheet(t('sheet.newStatement'), html, '#b-bal', fromEl);
   }
 
   function openPaySheet(billId, fromEl) {
@@ -646,33 +658,33 @@
     if (!b) return;
     var i = billInfo(b);
     var def = b.minDue > b.paid && b.minDue < i.rem ? b.minDue - b.paid : i.rem;
-    var html = '<div class="paysum"><span>' + esc(cardName(b.cardId)) + '</span><span class="muted small">Remaining balance</span><b class="num">' + rp(i.rem) + '</b></div>' +
+    var html = '<div class="paysum"><span>' + esc(cardName(b.cardId)) + '</span><span class="muted small">' + t('sheet.remaining') + '</span><b class="num">' + rp(i.rem) + '</b></div>' +
       '<form class="payform" data-bill="' + b.id + '"><div class="fields">' +
-      '<div><label for="p-amt">Amount paid (Rp)</label><input id="p-amt" type="number" min="1" step="1" required value="' + def + '"></div>' +
-      '<div><label for="p-date">Payment date</label><input id="p-date" type="date" required value="' + todayISO() + '"></div>' +
-      '</div><p class="hint mt">This also records a Payment transaction, so the card balance updates automatically.</p>' +
-      sheetActions('Save payment') + '</form>';
-    showSheet('Record payment', html, '#p-amt', fromEl);
+      '<div><label for="p-amt">' + t('sheet.amountPaid') + '</label><input id="p-amt" type="number" min="1" step="1" required value="' + def + '"></div>' +
+      '<div><label for="p-date">' + t('sheet.payDate') + '</label><input id="p-date" type="date" required value="' + todayISO() + '"></div>' +
+      '</div><p class="hint mt">' + t('sheet.payHint') + '</p>' +
+      sheetActions(t('sheet.savePayment')) + '</form>';
+    showSheet(t('act.recordPayment'), html, '#p-amt', fromEl);
   }
 
   /* ---------- Render & routing ---------- */
   function greeting() {
     var hr = new Date().getHours();
-    return hr < 5 ? 'Good evening' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening';
+    // Indonesian splits the afternoon into siang (until 15:00) and sore.
+    if (I18N.lang === 'id') return t(hr < 5 ? 'greet.evening' : hr < 11 ? 'greet.morning' : hr < 15 ? 'greet.midday' : hr < 18 ? 'greet.afternoon' : 'greet.evening');
+    return t(hr < 5 ? 'greet.evening' : hr < 12 ? 'greet.morning' : hr < 18 ? 'greet.afternoon' : 'greet.evening');
   }
-  var TITLES = { dashboard: 'Overview', transactions: 'Transactions', cards: 'Cards', billing: 'Statements', settings: 'Settings' };
   function pageHead() {
-    var t = totals(), sub = '', action = '';
-    var n = function (x, one, many) { return x + ' ' + (x === 1 ? one : many); };
+    var tt = totals(), sub = '', action = '';
     if (tab === 'dashboard') {
-      sub = greeting() + ' · ' + new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-      if (state.cards.length) action = '<button class="btn ghost" type="button" data-act="newbill">Add statement</button><button class="btn primary" type="button" data-act="newtx">' + icon('plus') + 'Add transaction</button>';
+      sub = greeting() + ' · ' + new Date().toLocaleDateString(I18N.locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+      if (state.cards.length) action = '<button class="btn ghost" type="button" data-act="newbill">' + t('act.addStatement') + '</button><button class="btn primary" type="button" data-act="newtx">' + icon('plus') + t('act.addTransaction') + '</button>';
     }
-    else if (tab === 'transactions') { sub = n(state.transactions.length, 'transaction', 'transactions'); if (state.cards.length) action = '<button class="btn primary" type="button" data-act="newtx">' + icon('plus') + 'Add transaction</button>'; }
-    else if (tab === 'cards') { sub = n(state.cards.length, 'card', 'cards') + ' · Total limit ' + rp(t.limit); action = '<button class="btn primary" type="button" data-act="newcard">' + icon('plus') + 'Add card</button>'; }
-    else if (tab === 'billing') { sub = n(state.statements.length, 'statement', 'statements') + ' · Still owed ' + rp(t.owed); if (state.cards.length) action = '<button class="btn primary" type="button" data-act="newbill">' + icon('plus') + 'Add statement</button>'; }
-    else sub = 'Categories, labels, security and data';
-    return '<header class="pagehead"><div><p class="sub">' + sub + '</p><h1>' + TITLES[tab] + '</h1></div>' + (action ? '<div class="head-actions">' + action + '</div>' : '') + '</header>';
+    else if (tab === 'transactions') { sub = t('count.transactions', { count: state.transactions.length }); if (state.cards.length) action = '<button class="btn primary" type="button" data-act="newtx">' + icon('plus') + t('act.addTransaction') + '</button>'; }
+    else if (tab === 'cards') { sub = t('count.cards', { count: state.cards.length }) + ' · ' + t('head.totalLimit', { amount: rp(tt.limit) }); action = '<button class="btn primary" type="button" data-act="newcard">' + icon('plus') + t('act.addCard') + '</button>'; }
+    else if (tab === 'billing') { sub = t('count.statements', { count: state.statements.length }) + ' · ' + t('head.stillOwed', { amount: rp(tt.owed) }); if (state.cards.length) action = '<button class="btn primary" type="button" data-act="newbill">' + icon('plus') + t('act.addStatement') + '</button>'; }
+    else sub = t('head.settingsSub');
+    return '<header class="pagehead"><div><p class="sub">' + sub + '</p><h1>' + t('nav.' + tab) + '</h1></div>' + (action ? '<div class="head-actions">' + action + '</div>' : '') + '</header>';
   }
   function render() {
     var root = $('#app');
@@ -680,15 +692,15 @@
     if (!state) { root.innerHTML = vLogin(); focusFirst('#a-cur, #a-pin'); return; }
     if (state.user.needsPin) { root.innerHTML = vSetPin(); focusFirst('#pin-cur'); return; }
     var openCount = state.statements.filter(function (b) { return billInfo(b).rem > 0; }).length;
-    var navItems = [['dashboard', 'Overview', null], ['transactions', 'Transactions', state.transactions.length], ['cards', 'Cards', state.cards.length], ['billing', 'Statements', openCount || null], ['settings', 'Settings', null]];
-    var link = function (t) { return '<a href="#' + t[0] + '"' + (t[0] === tab ? ' aria-current="page"' : '') + '>' + icon(t[0]) + '<span class="nl">' + t[1] + '</span>' + (t[2] != null ? '<span class="n">' + t[2] + '</span>' : '') + '</a>'; };
+    var navItems = [['dashboard', null], ['transactions', state.transactions.length], ['cards', state.cards.length], ['billing', openCount || null], ['settings', null]];
+    var link = function (x) { return '<a href="#' + x[0] + '"' + (x[0] === tab ? ' aria-current="page"' : '') + '>' + icon(x[0]) + '<span class="nl">' + t('nav.' + x[0]) + '</span>' + (x[1] != null ? '<span class="n">' + x[1] + '</span>' : '') + '</a>'; };
     var body = tab === 'dashboard' ? vDashboard() : tab === 'transactions' ? vTransactions() : tab === 'cards' ? vCards() : tab === 'billing' ? vBilling() : vSettings();
     root.innerHTML = '<div class="shell">' +
-      '<aside class="side"><a class="brand-link" href="#dashboard" aria-label="Kartu Kredit Tracker, overview">' + brand() + '</a>' +
-      '<nav class="navlist" aria-label="Sections">' + navItems.map(link).join('') + '</nav>' +
-      '<div class="tools">' + hubLink() + themeBtn('compact') + '<button class="iconbtn compact" type="button" data-act="logout" aria-label="Lock and sign out" title="Lock">' + icon('lock') + '</button></div></aside>' +
+      '<aside class="side"><a class="brand-link" href="#dashboard" aria-label="' + t('nav.homeAria') + '">' + brand() + '</a>' +
+      '<nav class="navlist" aria-label="' + t('nav.sections') + '">' + navItems.map(link).join('') + '</nav>' +
+      '<div class="tools">' + hubLink() + themeBtn('compact') + langBtn() + '<button class="iconbtn compact" type="button" data-act="logout" aria-label="' + t('lock.aria') + '" title="' + t('lock.title') + '">' + icon('lock') + '</button></div></aside>' +
       '<div class="content">' + pageHead() + '<main class="view">' + body + '</main></div>' +
-      '<nav class="bottom" aria-label="Sections">' + navItems.map(link).join('') + '</nav>' +
+      '<nav class="bottom" aria-label="' + t('nav.sections') + '">' + navItems.map(link).join('') + '</nav>' +
       '<div id="layer"></div></div>';
     if (tab === 'transactions') { var cb = $('#selpage'); if (cb) cb.indeterminate = txPart().some; }
   }
@@ -701,6 +713,12 @@
     window.scrollTo(0, 0);
   }
   window.addEventListener('hashchange', route);
+  // Language switched here or in another tab/app: re-render the current screen in place.
+  I18N.onChange(function () {
+    var wasLang = document.activeElement && document.activeElement.hasAttribute && document.activeElement.hasAttribute('data-lang-toggle');
+    closeSheet(true); render();
+    if (wasLang) { var b = $('[data-lang-toggle]'); if (b) b.focus(); }
+  });
 
   /* ---------- Events ---------- */
   var val = function (id) { return $(id).value; };
@@ -712,9 +730,9 @@
       if (authStatus === 'pin') {
         act(function () { return api('POST', '/api/auth/login', { pin: val('#a-pin') }).then(reload); }).then(function () { var p = $('#a-pin'); if (p && !state) { p.value = ''; p.focus(); } });
       } else {
-        if (val('#a-pin') !== val('#a-pin2')) { toast('PINs do not match'); return; }
+        if (val('#a-pin') !== val('#a-pin2')) { toast(t('auth.pinMismatch')); return; }
         var sb = { pin: val('#a-pin') }; if (authStatus === 'migrate') sb.current = val('#a-cur');
-        act(function () { return api('POST', '/api/auth/setup', sb).then(function () { authStatus = 'pin'; return reload(); }); }, 'PIN saved');
+        act(function () { return api('POST', '/api/auth/setup', sb).then(function () { authStatus = 'pin'; return reload(); }); }, t('auth.pinSaved'));
       }
     } else if (f.id === 'txform') {
       var body = {
@@ -722,27 +740,27 @@
         labels: Array.prototype.map.call(document.querySelectorAll('#tx-labels [aria-pressed="true"]'), function (b) { return Number(b.dataset.id); })
       };
       var btn = f.querySelector('[type="submit"]'), id = btn && btn.dataset.editid ? Number(btn.dataset.editid) : null;
-      act(function () { return api(id ? 'PUT' : 'POST', '/api/transactions' + (id ? '/' + id : ''), body).then(function (r) { closeSheet(); return reload().then(function () { revealTx(id || (r && r.id)); }); }); }, id ? 'Transaction updated' : 'Transaction added');
+      act(function () { return api(id ? 'PUT' : 'POST', '/api/transactions' + (id ? '/' + id : ''), body).then(function (r) { closeSheet(); return reload().then(function () { revealTx(id || (r && r.id)); }); }); }, t(id ? 'toast.txUpdated' : 'toast.txAdded'));
     } else if (f.id === 'cardform') {
       var cb = { name: val('#c-name'), issuer: val('#c-issuer'), last4: val('#c-last4'), limit: numv('#c-limit'), closeDay: val('#c-close'), dueDay: val('#c-due'), fee: numv('#c-fee') };
       var cbtn = f.querySelector('[type="submit"]'), cid = cbtn && cbtn.dataset.editid ? Number(cbtn.dataset.editid) : null;
-      act(function () { return api(cid ? 'PUT' : 'POST', '/api/cards' + (cid ? '/' + cid : ''), cb).then(function () { closeSheet(); return reload(); }); }, cid ? 'Card updated' : 'Card added');
+      act(function () { return api(cid ? 'PUT' : 'POST', '/api/cards' + (cid ? '/' + cid : ''), cb).then(function () { closeSheet(); return reload(); }); }, t(cid ? 'toast.cardUpdated' : 'toast.cardAdded'));
     } else if (f.id === 'billform') {
       var bb = { cardId: Number(val('#b-card')), stmtDate: val('#b-stmt'), dueDate: val('#b-due'), stmtBal: numv('#b-bal'), minDue: numv('#b-min') };
-      if (bb.dueDate < bb.stmtDate) { toast('The due date cannot be before the statement date'); return; }
-      act(function () { return api('POST', '/api/statements', bb).then(function () { closeSheet(); return reload(); }); }, 'Statement added');
+      if (bb.dueDate < bb.stmtDate) { toast(t('sheet.dueBeforeStmt')); return; }
+      act(function () { return api('POST', '/api/statements', bb).then(function () { closeSheet(); return reload(); }); }, t('toast.stmtAdded'));
     } else if (f.classList.contains('payform')) {
       var sid = f.dataset.bill, pb = { amount: numv('#p-amt'), date: val('#p-date') };
-      act(function () { return api('POST', '/api/statements/' + sid + '/pay', pb).then(function () { closeSheet(); return reload(); }); }, 'Payment recorded');
+      act(function () { return api('POST', '/api/statements/' + sid + '/pay', pb).then(function () { closeSheet(); return reload(); }); }, t('toast.paymentRecorded'));
     } else if (f.id === 'catform') {
-      act(function () { return api('POST', '/api/categories', { name: val('#cat-name') }).then(reload); }, 'Category added');
+      act(function () { return api('POST', '/api/categories', { name: val('#cat-name') }).then(reload); }, t('toast.categoryAdded'));
     } else if (f.id === 'lblform') {
       var chosen = f.querySelector('input[name=lblcolor]:checked');
-      act(function () { return api('POST', '/api/labels', { name: val('#lbl-name'), color: chosen ? chosen.value : LABEL_COLORS[0][0] }).then(reload); }, 'Label added');
+      act(function () { return api('POST', '/api/labels', { name: val('#lbl-name'), color: chosen ? chosen.value : LABEL_COLORS[0][0] }).then(reload); }, t('toast.labelAdded'));
     } else if (f.id === 'pinform') {
-      if (val('#pin-new') !== val('#pin-new2')) { toast('New PINs do not match'); return; }
+      if (val('#pin-new') !== val('#pin-new2')) { toast(t('auth.newPinMismatch')); return; }
       var first = state.user.needsPin;
-      act(function () { return api('POST', '/api/auth/pin', { current: val('#pin-cur'), next: val('#pin-new') }).then(function () { f.reset(); if (first) return reload(); }); }, first ? 'PIN saved' : 'PIN changed');
+      act(function () { return api('POST', '/api/auth/pin', { current: val('#pin-cur'), next: val('#pin-new') }).then(function () { f.reset(); if (first) return reload(); }); }, t(first ? 'auth.pinSaved' : 'auth.pinChanged'));
     }
   });
 
@@ -778,8 +796,8 @@
       act(function () {
         return api('POST', '/api/transactions/labels', payload).then(function (r) {
           return reload().then(function () {
-            var msg = (mode === 'add' ? 'Label added to ' : 'Label removed from ') + r.updated + ' transaction' + (r.updated === 1 ? '' : 's');
-            if (r.skipped) msg += '. ' + r.skipped + ' skipped (already ' + MAX_TX_LABELS + ' labels)';
+            var msg = I18N.t(mode === 'add' ? 'tx.labelAdded' : 'tx.labelRemoved', { count: r.updated });
+            if (r.skipped) msg += I18N.t('tx.skipped', { count: r.skipped, max: MAX_TX_LABELS });
             toast(msg, !r.skipped);
           });
         });
@@ -825,16 +843,16 @@
     else if (a === 'selmatch') { txView.matchIds.forEach(function (x) { sel.add(x); }); applyTx(); }
     else if (a === 'selclear') { sel.clear(); applyTx(); }
     else if (a === 'exportpdf') exportPdf();
-    else if (a === 'exportcsv') act(function () { return download('GET', '/api/export.csv', undefined, 'transaksi-kartu-kredit.csv'); });
-    else if (a === 'dellbl') twoStep('lbl' + id, function () { return api('DELETE', '/api/labels/' + id).then(reload); }, 'Label deleted');
+    else if (a === 'exportcsv') act(function () { return download('GET', '/api/export.csv?lang=' + I18N.lang, undefined, 'transaksi-kartu-kredit.csv'); });
+    else if (a === 'dellbl') twoStep('lbl' + id, function () { return api('DELETE', '/api/labels/' + id).then(reload); }, t('toast.labelDeleted'));
     else if (a === 'cancelconfirm') { render(); }
     else if (a === 'logout') { act(function () { return api('POST', '/api/auth/logout').then(function () { authStatus = 'pin'; signedOut(); }); }); }
-    else if (a === 'demo') act(function () { return api('POST', '/api/demo').then(reload); }, 'Sample data loaded');
-    else if (a === 'deltx') twoStep('tx' + id, function () { return api('DELETE', '/api/transactions/' + id).then(reload); }, 'Transaction deleted');
-    else if (a === 'delcard') twoStep('card' + id, function () { return api('DELETE', '/api/cards/' + id).then(reload); }, 'Card deleted');
-    else if (a === 'delbill') twoStep('bill' + id, function () { return api('DELETE', '/api/statements/' + id).then(reload); }, 'Statement deleted');
-    else if (a === 'delcat') act(function () { return api('DELETE', '/api/categories/' + id).then(reload); }, 'Category removed');
-    else if (a === 'reset') twoStep('reset', function () { return api('POST', '/api/reset').then(reload); }, 'All data deleted');
+    else if (a === 'demo') act(function () { return api('POST', '/api/demo').then(reload); }, t('toast.sampleLoaded'));
+    else if (a === 'deltx') twoStep('tx' + id, function () { return api('DELETE', '/api/transactions/' + id).then(reload); }, t('toast.txDeleted'));
+    else if (a === 'delcard') twoStep('card' + id, function () { return api('DELETE', '/api/cards/' + id).then(reload); }, t('toast.cardDeleted'));
+    else if (a === 'delbill') twoStep('bill' + id, function () { return api('DELETE', '/api/statements/' + id).then(reload); }, t('toast.stmtDeleted'));
+    else if (a === 'delcat') act(function () { return api('DELETE', '/api/categories/' + id).then(reload); }, t('toast.categoryRemoved'));
+    else if (a === 'reset') twoStep('reset', function () { return api('POST', '/api/reset').then(reload); }, t('toast.allDeleted'));
   });
 
   document.addEventListener('keydown', function (e) {

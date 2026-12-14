@@ -14,7 +14,25 @@ const HW = [
   333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
   556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
 ];
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+// Printed text per language ("en" default, "id" Indonesian). Transaction types are stored in English and mapped here.
+const TEXT = {
+  en: {
+    months: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+    cols: ['Date', 'Card', 'Description', 'Labels', 'Category', 'Type', 'Amount'],
+    transactions: 'Transactions', selected: (n) => `${n} selected`, continued: 'Transactions (continued)',
+    summary: 'Summary of selected transactions', purchases: 'Purchases', fees: 'Fees and interest', refunds: 'Refunds', payments: 'Payments',
+    net: 'Net change in balance', page: (i, n) => `Page ${i} of ${n}`, generated: (d) => `Generated ${d}`,
+    types: {},
+  },
+  id: {
+    months: ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'],
+    cols: ['Tanggal', 'Kartu', 'Keterangan', 'Label', 'Kategori', 'Jenis', 'Jumlah'],
+    transactions: 'Transaksi', selected: (n) => `${n} dipilih`, continued: 'Transaksi (lanjutan)',
+    summary: 'Ringkasan transaksi terpilih', purchases: 'Pembelian', fees: 'Biaya dan bunga', refunds: 'Refund', payments: 'Pembayaran',
+    net: 'Perubahan bersih saldo', page: (i, n) => `Halaman ${i} dari ${n}`, generated: (d) => `Dibuat ${d}`,
+    types: { Purchase: 'Pembelian', Payment: 'Pembayaran', Refund: 'Refund', 'Fee/Interest': 'Biaya/Bunga' },
+  },
+};
 const NAVY = '0B1F3A', GOLD = 'C9A227', GRAY = '5B6679', INK = '1A2233', ZEBRA = 'F1F3F7', RULE = 'DCE1EA', GOOD = '1E7B4F', BAD = 'B3261E';
 
 function clean(s) {
@@ -44,7 +62,7 @@ function fit(s, size, maxW) {
   return s + '...';
 }
 const idr = (n) => (n < 0 ? '-' : '') + 'Rp ' + String(Math.round(Math.abs(n))).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-const fdate = (s) => { const [y, m, d] = s.split('-'); return `${Number(d)} ${MONTHS[Number(m) - 1]} ${y}`; };
+const fdate = (s, months) => { const [y, m, d] = s.split('-'); return `${Number(d)} ${months[Number(m) - 1]} ${y}`; };
 const rgb = (hex) => { const n = parseInt(String(hex).replace('#', ''), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => (v / 255).toFixed(3)).join(' '); };
 const f2 = (n) => Number(n).toFixed(2);
 
@@ -92,9 +110,10 @@ function assemble(pages, title) {
 /**
  * rows: [{ date:'YYYY-MM-DD', card, desc, cat, type, amount, labels:[{name,color}] }], already in the order to print.
  */
-function transactionsPdf({ username, generated, rows }) {
+function transactionsPdf({ username, generated, rows, lang }) {
+  const T = TEXT[lang] || TEXT.en;
   const PW = 842, PH = 595, M = 40, BOTTOM = 52, RH = 20, HH = 22;
-  const cols = [['Date', 64], ['Card', 104], ['Description', 204], ['Labels', 146], ['Category', 78], ['Type', 68], ['Amount', 90]];
+  const cols = [64, 104, 204, 146, 78, 68, 90].map((w, i) => [T.cols[i], w]);
   const xs = []; let x = M;
   cols.forEach((c) => { xs.push(x); x += c[1]; });
   const right = x;
@@ -106,10 +125,10 @@ function transactionsPdf({ username, generated, rows }) {
     if (first) {
       pg.text('Kartu Kredit Tracker', M, PH - 46, 17, NAVY, true);
       pg.rect(M, PH - 54, right - M, 1.5, GOLD);
-      pg.text(['Transactions', `${rows.length} selected`, username, generated].filter(Boolean).join('  |  '), M, PH - 72, 9, GRAY);
+      pg.text([T.transactions, T.selected(rows.length), username, generated].filter(Boolean).join('  |  '), M, PH - 72, 9, GRAY);
       y = PH - 90;
     } else {
-      pg.text('Kartu Kredit Tracker - Transactions (continued)', M, PH - 38, 9, GRAY);
+      pg.text('Kartu Kredit Tracker - ' + T.continued, M, PH - 38, 9, GRAY);
       y = PH - 54;
     }
     if (withHeader) {
@@ -130,7 +149,7 @@ function transactionsPdf({ username, generated, rows }) {
     const ty = y - 13.5;
     const credit = r.type === 'Payment' || r.type === 'Refund';
     sums[r.type] = (sums[r.type] || 0) + r.amount;
-    pg.text(fdate(r.date), xs[0] + 6, ty, 8.5, INK);
+    pg.text(fdate(r.date, T.months), xs[0] + 6, ty, 8.5, INK);
     pg.text(fit(r.card, 8.5, cols[1][1] - 12), xs[1] + 6, ty, 8.5, INK);
     pg.text(fit(r.desc, 8.5, cols[2][1] - 12), xs[2] + 6, ty, 8.5, INK);
     const labels = (r.labels || []).slice(0, 3);
@@ -143,7 +162,7 @@ function transactionsPdf({ username, generated, rows }) {
       cx += w + 3;
     });
     pg.text(fit(r.cat, 8.5, cols[4][1] - 12), xs[4] + 6, ty, 8.5, INK);
-    pg.text(r.type, xs[5] + 6, ty, 8.5, credit ? GOOD : r.type === 'Fee/Interest' ? BAD : INK, credit || r.type === 'Fee/Interest');
+    pg.text(T.types[r.type] || r.type, xs[5] + 6, ty, 8.5, credit ? GOOD : r.type === 'Fee/Interest' ? BAD : INK, credit || r.type === 'Fee/Interest');
     pg.textR(idr(credit ? -r.amount : r.amount), right - 6, ty, 8.5, INK);
     pg.line(M, y - RH, right, y - RH, RULE, 0.4);
     y -= RH;
@@ -153,22 +172,22 @@ function transactionsPdf({ username, generated, rows }) {
   if (y - 118 < BOTTOM) newPage(false, false);
   const lx = right - 250;
   y -= 26;
-  pg.text('Summary of selected transactions', lx, y, 9, NAVY, true);
+  pg.text(T.summary, lx, y, 9, NAVY, true);
   pg.line(lx, y - 5, right, y - 5, GOLD, 1);
-  const lines = [['Purchases', sums.Purchase], ['Fees and interest', sums['Fee/Interest']], ['Refunds', -sums.Refund], ['Payments', -sums.Payment]];
+  const lines = [[T.purchases, sums.Purchase], [T.fees, sums['Fee/Interest']], [T.refunds, -sums.Refund], [T.payments, -sums.Payment]];
   y -= 20;
   lines.forEach(([l, v]) => { pg.text(l, lx, y, 9, INK); pg.textR(idr(v), right, y, 9, INK); y -= 15; });
   const net = sums.Purchase + sums['Fee/Interest'] - sums.Refund - sums.Payment;
   pg.line(lx, y + 9, right, y + 9, RULE, 0.6);
   y -= 3;
-  pg.text('Net change in balance', lx, y, 9.5, NAVY, true);
+  pg.text(T.net, lx, y, 9.5, NAVY, true);
   pg.textR(idr(net), right, y, 9.5, NAVY, true);
 
   pages.forEach((p, i) => {
     p.text('Kartu Kredit Tracker', M, 28, 8, GRAY);
-    p.textR(`Page ${i + 1} of ${pages.length}`, right, 28, 8, GRAY);
+    p.textR(T.page(i + 1, pages.length), right, 28, 8, GRAY);
   });
-  return assemble(pages, 'Transactions - Kartu Kredit Tracker');
+  return assemble(pages, T.transactions + ' - Kartu Kredit Tracker');
 }
 
-module.exports = { transactionsPdf };
+module.exports = { transactionsPdf, pdfText: (lang) => TEXT[lang] || TEXT.en };

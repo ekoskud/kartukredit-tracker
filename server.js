@@ -9,7 +9,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { promisify } = require('node:util');
 const { DatabaseSync } = require('node:sqlite');
-const { transactionsPdf } = require('./pdf');
+const { transactionsPdf, pdfText } = require('./pdf');
 const { scheduleBackups } = require('./backup');
 
 const PORT = Number(process.env.PORT) || 4000;
@@ -435,7 +435,11 @@ async function handleApi(req, res, url) {
     const rows = q(`SELECT t.date, c.name AS card, t.description, t.category, t.type, t.amount,
         (SELECT GROUP_CONCAT(l.name, '; ') FROM transaction_labels tl JOIN labels l ON l.id = tl.label_id WHERE tl.transaction_id = t.id) AS labels
       FROM transactions t JOIN cards c ON c.id = t.card_id WHERE t.user_id = ? ORDER BY t.date, t.id`).all(user.id);
-    const lines = [['Date', 'Card', 'Description', 'Category', 'Labels', 'Type', 'Amount (Rp)'].join(',')]
+    // Optional ?lang=id translates the header row; data values (types, categories) are exported as stored.
+    const head = url.searchParams.get('lang') === 'id'
+      ? ['Tanggal', 'Kartu', 'Keterangan', 'Kategori', 'Label', 'Jenis', 'Jumlah (Rp)']
+      : ['Date', 'Card', 'Description', 'Category', 'Labels', 'Type', 'Amount (Rp)'];
+    const lines = [head.join(',')]
       .concat(rows.map((r) => [r.date, r.card, r.description, r.category, r.labels || '', r.type, r.amount].map(csvEscape).join(',')));
     res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="transaksi-kartu-kredit.csv"', 'Cache-Control': 'no-store' });
     return res.end('﻿' + lines.join('\n'));
@@ -462,7 +466,8 @@ async function handleApi(req, res, url) {
     const now = new Date();
     const pad = (x) => String(x).padStart(2, '0');
     const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-    const pdf = transactionsPdf({ generated: `Generated ${stamp}`, rows });
+    const lang = b.lang === 'id' ? 'id' : 'en';
+    const pdf = transactionsPdf({ generated: pdfText(lang).generated(stamp), rows, lang });
     res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="transaksi-${stamp}.pdf"`, 'Content-Length': pdf.length, 'Cache-Control': 'no-store' });
     return res.end(pdf);
   }

@@ -108,6 +108,8 @@ function rawStatus(base, p, host, { method = 'GET', headers = {}, body } = {}) {
   assert.equal((await call('POST', '/api/export.pdf', { ids: [] })).status, 400);
   assert.equal((await call('POST', '/api/export.pdf', { ids: [999999] })).status, 400);
   r = await call('GET', '/api/export.csv'); assert.match(r.json, /Labels/);
+  r = await call('GET', '/api/export.csv?lang=id'); assert.match(r.json, /Tanggal,Kartu,Keterangan/);
+  assert.equal((await call('POST', '/api/export.pdf', { ids: [txid], lang: 'id' })).status, 200);
 
   assert.equal((await call('POST', '/api/demo')).status, 400); // sample data only for empty accounts
 
