@@ -48,6 +48,7 @@
     download: '<path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/>',
     upload: '<path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M5 20h14"/>',
     file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/>',
+    filter: '<path d="M4 7h16M7 12h10M10 17h4"/>',
     search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>',
     x: '<path d="M6 6l12 12M18 6L6 18"/>',
     arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
@@ -110,6 +111,8 @@
     var sw = $('.switch[data-act="privacy"]'); if (sw) sw.setAttribute('aria-checked', String(hidden));
     var tmp = document.createElement('div'); tmp.innerHTML = shellHtml();
     syncText($('.shell'), tmp.firstChild);
+    var da = $('.txd-amt'), dx = da && state.transactions.find(function (x) { return x.id === Number(da.dataset.id); });
+    if (dx) da.textContent = rpTx(dx);
     var pf = $('.payform'), bill = pf && state.statements.find(function (b) { return b.id === Number(pf.dataset.bill); });
     if (bill) $('#pay-rem').textContent = rp(billInfo(bill).rem);
   });
@@ -157,7 +160,7 @@
     });
   }
   function signedOut() {
-    state = null; sel.clear(); filt = freshFilt(); confirmDel = null; pendingImport = null;
+    state = null; picking = false; sel.clear(); filt = freshFilt(); confirmDel = null; pendingImport = null;
     closeSheet(true); render();
   }
   // keepSheet: refresh the page behind an open sheet without losing what was typed in it.
@@ -378,8 +381,168 @@
     return h;
   }
 
+  /* ---------- phone layout: lists instead of tables ---------- */
+  // Below the width where the bottom navigation appears (shared.css), tables would scroll sideways and hide the amounts.
+  var phoneMq = window.matchMedia('(max-width: 899px)');
+  var picking = false; // selection mode of the transaction list
+  phoneMq.addEventListener('change', function () { picking = false; if (state && !state.user.needsPin) renderBehindSheet(); });
+  var TX_SORTS = [['date:desc', 'sort.newest'], ['date:asc', 'sort.oldest'], ['amount:desc', 'sort.highest'], ['amount:asc', 'sort.lowest']];
+  var BILL_SORTS = [['due:desc', 'sort.dueLatest'], ['due:asc', 'sort.dueEarliest'], ['rem:desc', 'sort.mostOwed'], ['card:asc', 'col.card']];
+  function sortKey(k) { return sortSt[k].key + ':' + sortSt[k].dir; }
+  function setSort(k, v) { var p = v.split(':'); sortSt[k] = { key: p[0], dir: p[1] }; pg[k].page = 1; applyPage(k); }
+  function dpart(s, o) { return new Date(s + 'T00:00:00').toLocaleDateString(I18N.locale, o); }
+  function isCredit(x) { return x.type === 'Payment' || x.type === 'Refund'; }
+
+  function txPhoneRow(x, dateLead, showDay) {
+    var year = x.date.slice(0, 4), credit = isCredit(x), on = sel.has(x.id);
+    var lead = picking ? '<input type="checkbox" data-sel="' + x.id + '" aria-label="' + te('tx.selectRowAria', { name: x.desc }) + '"' + (on ? ' checked' : '') + '>'
+      : showDay ? '<b>' + Number(x.date.slice(8)) + '</b><small>' + (dateLead ? dpart(x.date, { weekday: 'short' }) : dpart(x.date, { month: 'short' }) + (year === todayISO().slice(0, 4) ? '' : ' ’' + year.slice(2))) + '</small>' : '<span class="sr">' + dshow(x.date) + '</span>';
+    var meta = (x.labels || []).map(labelOf).filter(Boolean).map(function (l) { return '<span class="txr-lbl" style="--c:' + esc(l.color) + '">' + esc(l.name) + '</span>'; });
+    if (!filt.card) meta.push(esc(cardName(x.cardId)));
+    meta.push(esc(x.cat));
+    var tag = picking ? 'label' : 'button';
+    return '<li><' + tag + (picking ? '' : ' type="button" data-act="txopen"') + ' class="txr' + (on ? ' selected' : '') + '" data-id="' + x.id + '"><span class="txr-lead">' + lead + '</span>' +
+      '<span class="txr-main"><span class="txr-l"><span class="txr-t">' + esc(x.desc) + '</span><span class="txr-amt num' + (credit ? ' credit' : '') + '">' + rpTx(x) + '</span></span>' +
+      '<span class="txr-l"><span class="txr-s">' + meta.join(' · ') + '</span>' + (x.type === 'Purchase' ? '' : '<span class="type ' + (credit ? 't-payment' : 't-fee') + '">' + esc(typeText(x.type)) + '</span>') + '</span></span></' + tag + '></li>';
+  }
+  function txPhone() {
+    var all = txFiltered(), list = sortList('tx', all, txSortVal), info = paged('tx', list), byDate = sortSt.tx.key === 'date';
+    txView.pageIds = info.items.map(function (x) { return x.id; });
+    txView.matchIds = list.map(function (x) { return x.id; });
+    var filtered = list.length !== state.transactions.length, sortName = TX_SORTS.filter(function (s) { return s[0] === sortKey('tx'); })[0];
+    var left = [];
+    if (filt.pay) left.push(t('tx.net', { count: t('count.transactions', { count: list.length }), amount: rp(list.reduce(function (n, x) { return n + signedAmt(x); }, 0)) }));
+    else if (filtered) left.push(t('count.transactions', { count: list.length }));
+    if (!filt.pay && sortName) left.push(t(sortName[1]));
+    var top = '<span class="muted" aria-live="polite">' + (picking ? t('tx.tapToSelect') : left.join(' · ')) + '</span>' +
+      (picking || !list.length ? '' : '<button type="button" class="linkbtn" data-act="pickon">' + t('tx.select') + '</button>');
+    if (!list.length) return { top: top, sel: txPickBar(), rows: '<div class="empty big"><p>' + t('tx.noMatch') + '</p>' + (state.transactions.length ? '<button type="button" class="btn small ghost" data-act="freset">' + t('tx.clearFilters') + '</button>' : '') + '</div>', pager: '' };
+    // Month totals cover every match in the month, also those on other pages. Card payments are not spending.
+    var spent = {};
+    list.forEach(function (x) { if (x.type !== 'Payment') { var m = x.date.slice(0, 7); spent[m] = (spent[m] || 0) + signedAmt(x); } });
+    var rows = '', month = null, day = null;
+    info.items.forEach(function (x) {
+      var m = x.date.slice(0, 7);
+      if (byDate && m !== month) {
+        rows += (month ? '</ul>' : '') + '<h2 class="txm-month"><span>' + dpart(x.date, { month: 'long', year: 'numeric' }) + '</span>' + (m in spent ? '<span class="num">' + t('tx.spent', { amount: rp(spent[m]) }) + '</span>' : '') + '</h2><ul class="txm-rows">';
+        month = m;
+      }
+      rows += txPhoneRow(x, byDate, !byDate || x.date !== day);
+      day = x.date;
+    });
+    return { top: top, sel: txPickBar(), rows: (byDate ? '' : '<ul class="txm-rows">') + rows + '</ul>', pager: info.pages > 1 ? pagerHtml('tx', info) : '' };
+  }
+  // Replaces the bottom navigation while selecting.
+  function txPickBar() {
+    if (!picking) return '';
+    var n = sel.size, dis = n ? '' : ' disabled', all = txView.matchIds.length && txView.matchIds.every(function (id) { return sel.has(id); });
+    var lopts = state.labels.map(function (l) { return '<option value="' + l.id + '">' + esc(l.name) + '</option>'; }).join('');
+    return '<div class="pickbar" role="group" aria-label="' + t('tx.select') + '"><div class="pick-top"><button type="button" class="iconbtn" data-act="pickoff" aria-label="' + t('common.cancel') + '">' + icon('x') + '</button><b aria-live="polite">' + t('tx.selected', { count: n }) + '</b>' +
+      (all ? '<button type="button" class="linkbtn" data-act="selclear">' + t('common.clear') + '</button>' : '<button type="button" class="linkbtn" data-act="selmatch">' + t('tx.selectAll', { count: txView.matchIds.length }) + '</button>') + '</div>' +
+      '<div class="pick-acts"><select data-bulk="add" aria-label="' + t('tx.addLabelAria') + '"' + dis + '><option value="">' + t('tx.addLabelShort') + '</option>' + lopts + '</select>' +
+      '<select data-bulk="remove" aria-label="' + t('tx.removeLabelAria') + '"' + dis + '><option value="">' + t('tx.removeLabelShort') + '</option>' + lopts + '</select>' +
+      '<button type="button" class="btn primary" data-act="exportpdf"' + dis + '>' + icon('file') + 'PDF</button></div></div>';
+  }
+  function filterCount() { return (filt.pay ? 1 : 0) + filt.labels.length; }
+  function filterBtnInner() { var n = filterCount(); return icon('filter') + t('tx.filter') + (n ? '<span class="fcount">' + n + '</span>' : ''); }
+  function vTxPhone() {
+    var p = txPhone();
+    var chipBtn = function (v, inner) { return '<button type="button" class="fchip" data-act="fcard" data-v="' + v + '" aria-pressed="' + (String(filt.card) === String(v)) + '">' + inner + '</button>'; };
+    return '<div class="txm"><div class="txm-bar"><label class="search">' + icon('search') + '<span class="sr">' + t('common.search') + '</span><input id="f-q" type="search" enterkeyhint="search" placeholder="' + t('tx.searchShort') + '" value="' + esc(filt.q) + '"></label>' +
+      '<button type="button" class="btn ghost" id="f-btn" data-act="filters">' + filterBtnInner() + '</button></div>' +
+      (state.cards.length > 1 ? '<div class="fchips" id="f-cards" role="group" aria-label="' + t('col.card') + '">' + chipBtn('', t('tx.allCards')) + state.cards.map(function (c) { return chipBtn(c.id, '<i class="f-' + finishOf(c) + '"></i>' + esc(c.name)); }).join('') + '</div>' : '') +
+      '<div class="txm-top" id="txtop">' + p.top + '</div><section class="panel txpanel" id="txlist">' + p.rows + '</section><div id="txpager">' + p.pager + '</div><div id="txsel">' + p.sel + '</div></div>';
+  }
+  function applyTxPhone() {
+    var p = txPhone();
+    $('#txtop').innerHTML = p.top; $('#txlist').innerHTML = p.rows; $('#txpager').innerHTML = p.pager; $('#txsel').innerHTML = p.sel;
+    $('#f-btn').innerHTML = filterBtnInner();
+    Array.prototype.forEach.call(document.querySelectorAll('#f-cards .fchip'), function (b) { b.setAttribute('aria-pressed', String(String(filt.card) === b.dataset.v)); });
+    syncFilterSheet();
+  }
+  function setPicking(on) { picking = on; if (!on) sel.clear(); applyTx(); }
+
+  // Sort and filters apply at once; the list behind the sheet and the count on the button follow.
+  function openFilterSheet(fromEl) {
+    var btn = function (act, v, inner, style) { return '<button type="button" class="' + (style ? 'lblbtn" style="--c:' + style : 'fchip') + '" data-act="' + act + '" data-v="' + v + '" aria-pressed="false">' + inner + '</button>'; };
+    var html = '<div class="fsheet" id="fsheet"><div role="group" aria-labelledby="fs-sort"><p class="fs-h" id="fs-sort">' + t('tx.sort') + '</p><div class="fs-grid">' + TX_SORTS.map(function (s) { return btn('fsort', s[0], t(s[1])); }).join('') + '</div></div>' +
+      '<div><label class="fs-h" for="f-pay">' + t('tx.payments') + '</label><select id="f-pay">' + payOptions() + '</select></div>' +
+      '<div role="group" aria-labelledby="fs-lbl"><div class="fs-row"><p class="fs-h" id="fs-lbl">' + t('sheet.labels') + '</p><div class="lf-seg" id="lf-seg" role="group" aria-label="' + t('lf.match') + '">' +
+      '<button type="button" data-act="lfmatch" data-m="any">' + t('lf.anyBtn') + '</button><button type="button" data-act="lfmatch" data-m="all">' + t('lf.allBtn') + '</button></div></div>' +
+      '<div class="lblpick-list">' + state.labels.map(function (l) { return btn('flbl', l.id, esc(l.name), esc(l.color)); }).join('') + btn('flbl', 'none', t('lf.noLabel'), 'var(--ds-muted)') + '</div></div>' +
+      '<div class="actions"><button type="button" class="btn ghost" data-act="freset">' + t('tx.reset') + '</button><button type="button" class="btn primary" data-act="closesheet" id="fs-show"></button></div></div>';
+    showSheet(t('tx.filterTitle'), html, '.sheet-head .iconbtn', fromEl);
+    syncFilterSheet();
+  }
+  function syncFilterSheet() {
+    var box = $('#fsheet'); if (!box) return;
+    Array.prototype.forEach.call(box.querySelectorAll('[data-act="fsort"], [data-act="flbl"]'), function (b) {
+      var v = b.dataset.v, on = b.dataset.act === 'fsort' ? v === sortKey('tx') : filt.labels.indexOf(v === 'none' ? v : Number(v)) >= 0;
+      b.setAttribute('aria-pressed', String(on));
+    });
+    var seg = $('#lf-seg'); seg.hidden = filt.labels.filter(function (x) { return x !== 'none'; }).length < 2;
+    Array.prototype.forEach.call(seg.children, function (b) { b.disabled = false; b.setAttribute('aria-pressed', String(filt.match === b.dataset.m)); });
+    $('#f-pay').value = filt.pay;
+    $('#fs-show').textContent = t('tx.show', { count: t('count.transactions', { count: txView.matchIds.length }) });
+  }
+
+  function openTxDetail(id, fromEl) {
+    var x = state.transactions.find(function (y) { return y.id === id; }); if (!x) return;
+    var row = function (k, v) { return '<div><dt>' + k + '</dt><dd>' + v + '</dd></div>'; };
+    var chips = (x.labels || []).map(labelOf).filter(Boolean).map(chip).join('');
+    showSheet(t('tx.details'), '<div class="txd"><p class="txd-amt num' + (isCredit(x) ? ' credit' : '') + '" data-id="' + x.id + '">' + rpTx(x) + '</p><p class="txd-desc">' + esc(x.desc) + '</p>' +
+      '<dl>' + row(t('col.date'), dpart(x.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })) + row(t('col.card'), esc(cardName(x.cardId))) + row(t('col.cat'), esc(x.cat)) + row(t('col.type'), esc(typeText(x.type))) + (chips ? row(t('sheet.labels'), '<span class="chips-inline">' + chips + '</span>') : '') + '</dl>' +
+      '<div class="actions" id="txd-acts">' + txDetailActs(x.id) + '</div></div>', '.sheet-head .iconbtn', fromEl);
+  }
+  function txDetailActs(id, confirming) {
+    return confirming ? '<button type="button" class="btn ghost" data-act="txdelno" data-id="' + id + '">' + t('common.cancel') + '</button><button type="button" class="btn danger" data-act="txdelgo" data-id="' + id + '">' + t('common.confirmDelete') + '</button>'
+      : '<button type="button" class="btn ghost warnlink" data-act="txdel" data-id="' + id + '">' + t('common.delete') + '</button><button type="button" class="btn primary" data-act="txedit" data-id="' + id + '">' + t('common.edit') + '</button>';
+  }
+
+  function factsHtml(facts) { return '<dl>' + facts.map(function (f) { return '<div><dt>' + f[0] + '</dt><dd class="num">' + f[1] + '</dd></div>'; }).join('') + '</dl>'; }
+  function vBillPhone() {
+    var p = billPhone();
+    return '<div class="txm">' + (state.statements.length > 1 ? '<label class="msort"><span class="sr">' + t('tx.sort') + '</span><select id="bill-sort">' + BILL_SORTS.map(function (s) { return '<option value="' + s[0] + '"' + (s[0] === sortKey('bill') ? ' selected' : '') + '>' + t(s[1]) + '</option>'; }).join('') + '</select></label>' : '') +
+      '<div class="mlist" id="billlist">' + p.rows + '</div><div id="billpager">' + p.pager + '</div></div>';
+  }
+  function billPhone() {
+    var info = paged('bill', sortList('bill', state.statements, billSortVal));
+    if (!info.total) return { rows: '<div class="panel"><div class="empty big"><p>' + t('bill.none') + '</p></div></div>', pager: '' };
+    return { pager: info.pages > 1 ? pagerHtml('bill', info) : '', rows: info.items.map(function (b) {
+      var i = billInfo(b), open = i.rem > 0;
+      return '<article class="mitem"><div class="mi-top"><div class="mi-t"><h2>' + esc(cardName(b.cardId)) + '</h2><p class="muted small">' + t('dash.dueOn', { date: dshow(b.dueDate) }) + (open ? ' · ' + dueText(i.days) : '') + '</p></div><span class="pill ' + i.cls + '">' + statusText(i.status) + '</span></div>' +
+        '<p class="mi-amt num">' + rp(open ? i.rem : b.stmtBal) + '</p>' +
+        factsHtml([[t('col.stmt'), dshow(b.stmtDate)]].concat(open ? [[t('col.bal'), rp(b.stmtBal)], [t('col.min'), rp(b.minDue)], [t('col.paid'), rp(b.paid)]] : b.paidDate ? [[t('col.paid'), dshow(b.paidDate)]] : [])) +
+        rowActs('bill' + b.id, b.id, null, 'delbill', open ? '<button class="btn small primary" data-act="payopen" data-id="' + b.id + '">' + t('bill.payBtn') + '</button>' : '') + '</article>';
+    }).join('') };
+  }
+  // The card visual already shows the name, balance and utilization; the block below adds the rest.
+  function cardsPhone() {
+    return '<div class="mlist">' + state.cards.map(function (c) {
+      var cr = cardCredit(c), n = state.transactions.filter(function (x) { return x.cardId === c.id; }).length;
+      return '<div class="mcard">' + cardVisual(c, true) + '<div class="mitem">' +
+        factsHtml([[t('col.limit'), rp(cr.limit)], [t('col.closesDue'), te('cards.day', { day: String(c.closeDay || '—') }) + ' / ' + te('cards.day', { day: String(c.dueDay || '—') })], [t('col.fee'), rp(c.fee)]]) +
+        (confirmDel === 'card' + c.id ? '<p class="warntext">' + t('cards.alsoDeletes', { count: n }) + '</p>' : '') + rowActs('card' + c.id, c.id, 'editcard', 'delcard') + '</div></div>';
+    }).join('') + '</div>';
+  }
+
+  // Press and hold a transaction to start selecting (the Select button does the same).
+  var hold = null, held = false;
+  function holdEnd() { clearTimeout(hold); hold = null; }
+  document.addEventListener('pointerdown', function (ev) {
+    held = false; holdEnd();
+    var r = ev.pointerType === 'touch' && !picking && ev.target.closest('.txr'); if (!r) return;
+    hold = setTimeout(function () { held = true; sel.add(Number(r.dataset.id)); setPicking(true); }, 450);
+  });
+  ['pointerup', 'pointercancel'].forEach(function (n) { document.addEventListener(n, holdEnd); });
+  document.addEventListener('pointermove', function (ev) { if (hold && Math.abs(ev.movementX) + Math.abs(ev.movementY) > 6) holdEnd(); });
+  document.addEventListener('contextmenu', function (ev) { if ((hold || held) && ev.target.closest('.txr')) ev.preventDefault(); });
+  // Lifting the finger after the hold must not also open or toggle the row.
+  document.addEventListener('click', function (ev) { if (held) { held = false; ev.preventDefault(); ev.stopPropagation(); } }, true);
+
   function vTransactions() {
     if (!state.cards.length) return emptyBanner() + '<div class="panel"><div class="empty big"><p>' + t('tx.needCard') + '</p><button class="btn primary" data-act="newcard">' + icon('plus') + t('act.addCard') + '</button></div></div>';
+    if (phoneMq.matches) return vTxPhone();
     var tp = txPart();
     return '<section class="panel txpanel">' +
       '<div class="toolbar"><label class="search">' + icon('search') + '<span class="sr">' + t('common.search') + '</span><input id="f-q" type="search" placeholder="' + t('tx.searchPh') + '" value="' + esc(filt.q) + '"></label>' +
@@ -530,6 +693,7 @@
     return { head: head, sel: selHtml(), rows: rows, pager: pagerHtml('tx', info), some: pageSome && !pageAll };
   }
   function applyTx() {
+    if (phoneMq.matches) { applyTxPhone(); return; }
     var p = txPart();
     $('#txhead').innerHTML = p.head; $('#txbody').innerHTML = p.rows; $('#txpager').innerHTML = p.pager; $('#txsel').innerHTML = p.sel;
     var cb = $('#selpage'); if (cb) cb.indeterminate = p.some;
@@ -595,6 +759,7 @@
 
   function vCards() {
     var h = emptyBanner();
+    if (phoneMq.matches && state.cards.length) return h + groupsHtml() + cardsPhone();
     if (state.cards.length) h += '<div class="cardgrid">' + state.cards.map(function (c) { return cardVisual(c, true); }).join('') + '</div>';
     h += groupsHtml();
     h += '<section class="panel"><div class="scroll"><table><thead><tr><th scope="col">' + t('col.card') + '</th><th scope="col">' + t('col.last4') + '</th><th scope="col" class="num">' + t('col.limit') + '</th><th scope="col">' + t('col.closesDue') + '</th><th scope="col" class="num">' + t('col.fee') + '</th><th scope="col" class="num">' + t('col.bal') + '</th><th scope="col" class="num">' + t('col.util') + '</th><th scope="col"><span class="sr">' + t('common.actions') + '</span></th></tr></thead><tbody>';
@@ -626,6 +791,7 @@
 
   function vBilling() {
     if (!state.cards.length) return emptyBanner() + '<div class="panel"><div class="empty big"><p>' + t('bill.needCard') + '</p><button class="btn primary" data-act="newcard">' + icon('plus') + t('act.addCard') + '</button></div></div>';
+    if (phoneMq.matches) return vBillPhone();
     var bp = billPart();
     return '<section class="panel">' +
       '<div class="scroll"><table class="bill-table"><thead id="billhead">' + bp.head + '</thead><tbody id="billbody">' + bp.rows + '</tbody></table></div>' +
@@ -642,7 +808,11 @@
     });
     return { head: head, rows: h, pager: pagerHtml('bill', binfo) };
   }
-  function applyBill() { var p = billPart(); $('#billhead').innerHTML = p.head; $('#billbody').innerHTML = p.rows; $('#billpager').innerHTML = p.pager; }
+  function applyBill() {
+    var p;
+    if (phoneMq.matches) { p = billPhone(); $('#billlist').innerHTML = p.rows; $('#billpager').innerHTML = p.pager; return; }
+    p = billPart(); $('#billhead').innerHTML = p.head; $('#billbody').innerHTML = p.rows; $('#billpager').innerHTML = p.pager;
+  }
   function applyPage(k) { confirmDel = null; if (k === 'tx') applyTx(); else applyBill(); }
 
   /* ---------- Settings (Ledger Suite settings pattern, see .settings in shared.css) ---------- */
@@ -956,11 +1126,12 @@
       sub = greeting() + ' · ' + new Date().toLocaleDateString(I18N.locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
       if (state.cards.length) action = '<button class="btn ghost" type="button" data-act="newbill">' + t('act.addStatement') + '</button><button class="btn primary" type="button" data-act="newtx">' + icon('plus') + t('act.addTransaction') + '</button>';
     }
-    else if (tab === 'transactions') { sub = t('count.transactions', { count: state.transactions.length }); if (state.cards.length) action = '<button class="btn primary" type="button" data-act="newtx">' + icon('plus') + t('act.addTransaction') + '</button>'; }
+    else if (tab === 'transactions') { sub = t('count.transactions', { count: state.transactions.length }); if (state.cards.length) action = '<button class="btn primary" type="button" data-act="newtx">' + icon('plus') + '<span class="btn-l">' + t('act.addTransaction') + '</span></button>'; }
     else if (tab === 'cards') { sub = t('count.cards', { count: state.cards.length }) + ' · ' + t('head.totalLimit', { amount: rp(tt.limit) }); action = (state.cards.length > 1 ? '<button class="btn ghost" type="button" data-act="newgroup">' + icon('link') + t('limit.share') + '</button>' : '') + '<button class="btn primary" type="button" data-act="newcard">' + icon('plus') + t('act.addCard') + '</button>'; }
-    else if (tab === 'billing') { sub = t('count.statements', { count: state.statements.length }) + ' · ' + t('head.stillOwed', { amount: rp(tt.owed) }); if (state.cards.length) action = '<button class="btn primary" type="button" data-act="newbill">' + icon('plus') + t('act.addStatement') + '</button>'; }
+    else if (tab === 'billing') { sub = t('count.statements', { count: state.statements.length }) + ' · ' + t('head.stillOwed', { amount: rp(tt.owed) }); if (state.cards.length) action = '<button class="btn primary" type="button" data-act="newbill">' + icon('plus') + '<span class="btn-l">' + t('act.addStatement') + '</span></button>'; }
     else sub = t('head.settingsSub');
-    return '<header class="pagehead"><div><p class="sub">' + sub + '</p><h1>' + t('nav.' + tab) + '</h1></div>' + (action ? '<div class="head-actions">' + action + '</div>' : '') + '</header>';
+    // One action: on phones it becomes a round button next to the title (app.css).
+    return '<header class="pagehead' + (tab === 'transactions' || tab === 'billing' ? ' solo' : '') + '"><div><p class="sub">' + sub + '</p><h1>' + t('nav.' + tab) + '</h1></div>' + (action ? '<div class="head-actions">' + action + '</div>' : '') + '</header>';
   }
   function render() {
     var root = $('#app');
@@ -968,7 +1139,7 @@
     if (!state) { root.innerHTML = vLogin(); focusFirst('#a-cur, #a-pin'); return; }
     if (state.user.needsPin) { root.innerHTML = vSetPin(); focusFirst('#pin-cur'); return; }
     root.innerHTML = shellHtml();
-    if (tab === 'transactions') { var cb = $('#selpage'); if (cb) cb.indeterminate = txPart().some; }
+    if (tab === 'transactions' && !phoneMq.matches) { var cb = $('#selpage'); if (cb) cb.indeterminate = txPart().some; }
   }
   // Re-render the page but keep the open sheet (its DOM, typing and focus) and the way back to the button that opened it.
   function renderBehindSheet() {
@@ -997,6 +1168,7 @@
   function route() {
     tab = parseTab();
     confirmDel = null; pendingImport = null;
+    if (picking) { picking = false; sel.clear(); }
     closeSheet(true);
     render();
     window.scrollTo(0, 0);
@@ -1100,6 +1272,7 @@
       if (gn.hasAttribute('data-auto')) gn.value = ids.length ? suggestedName(ids) : '';
     }
     else if (t.id === 'f-card') { filt.card = t.value; pg.tx.page = 1; applyPage('tx'); }
+    else if (t.id === 'bill-sort') setSort('bill', t.value);
     else if (t.id === 'f-pay') { filt.pay = t.value; pg.tx.page = 1; applyPage('tx'); }
     else if (t.dataset && t.dataset.flbl) {
       var fv = t.dataset.flbl === 'none' ? 'none' : Number(t.dataset.flbl);
@@ -1108,8 +1281,8 @@
     }
     else if (t.dataset && t.dataset.sel) {
       var rid = Number(t.dataset.sel); if (t.checked) sel.add(rid); else sel.delete(rid);
-      var tr = t.closest('tr'); if (tr) tr.classList.toggle('selected', t.checked);
-      $('#txsel').innerHTML = selHtml();
+      var tr = t.closest('tr, .txr'); if (tr) tr.classList.toggle('selected', t.checked);
+      $('#txsel').innerHTML = phoneMq.matches ? txPickBar() : selHtml();
       var pc = $('#selpage'); if (pc) { var allOn = txView.pageIds.every(function (x) { return sel.has(x); }); pc.checked = allOn; pc.indeterminate = !allOn && txView.pageIds.some(function (x) { return sel.has(x); }); }
     }
     else if (t.id === 'selpage') {
@@ -1161,7 +1334,7 @@
       var k = el.dataset.k, p = pg[k];
       p.page = a === 'pgfirst' ? 1 : a === 'pgend' ? 1e9 : p.page + (a === 'pgnext' ? 1 : -1);
       applyPage(k);
-      var tbl = $(k === 'tx' ? '#txbody' : '#billbody'); if (tbl) tbl.closest('.scroll').scrollIntoView({ block: 'start', behavior: 'smooth' });
+      var tbl = phoneMq.matches ? $('.pagehead') : $(k === 'tx' ? '#txbody' : '#billbody').closest('.scroll'); if (tbl) tbl.scrollIntoView({ block: 'start', behavior: 'smooth' });
     }
     else if (a === 'sort') {
       var sk = el.dataset.k, col = el.dataset.col, st = sortSt[sk];
@@ -1169,6 +1342,21 @@
       pg[sk].page = 1; applyPage(sk);
       var sb = $('#' + sk + 'head [data-col="' + col + '"]'); if (sb) sb.focus();
     }
+    else if (a === 'txopen') openTxDetail(id, el);
+    else if (a === 'txedit') openTxSheet(id, opener);
+    else if (a === 'txdel' || a === 'txdelno') { $('#txd-acts').innerHTML = txDetailActs(id, a === 'txdel'); $('#txd-acts .btn').focus(); }
+    else if (a === 'txdelgo') act(function () { return api('DELETE', '/api/transactions/' + id).then(function () { closeSheet(true); return reload(); }); }, t('toast.txDeleted'));
+    else if (a === 'pickon') setPicking(true);
+    else if (a === 'pickoff') setPicking(false);
+    else if (a === 'filters') openFilterSheet(el);
+    else if (a === 'fcard') { filt.card = el.dataset.v; pg.tx.page = 1; applyPage('tx'); }
+    else if (a === 'fsort') setSort('tx', el.dataset.v);
+    else if (a === 'flbl') {
+      var lv2 = el.dataset.v === 'none' ? 'none' : Number(el.dataset.v), at = filt.labels.indexOf(lv2);
+      if (at >= 0) filt.labels.splice(at, 1); else filt.labels.push(lv2);
+      pg.tx.page = 1; applyPage('tx');
+    }
+    else if (a === 'freset') { filt = freshFilt(); var fq = $('#f-q'); if (fq) fq.value = ''; setSort('tx', 'date:desc'); }
     else if (a === 'togglelbl') { el.setAttribute('aria-pressed', el.getAttribute('aria-pressed') === 'true' ? 'false' : 'true'); syncPick(); }
     else if (a === 'selmatch') { txView.matchIds.forEach(function (x) { sel.add(x); }); applyTx(); }
     else if (a === 'selclear') { sel.clear(); applyTx(); }
