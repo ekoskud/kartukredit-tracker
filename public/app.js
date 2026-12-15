@@ -632,13 +632,13 @@
       setRow(t('settings.lockNow'), t('settings.lockNowDesc'), '<button class="btn ghost" type="button" data-act="logout">' + icon('lock') + t('settings.lockNow') + '</button>')
     ]);
 
-    var backupBtns = '<button class="btn ghost" type="button" id="backup-download" data-act="backup">' + icon('download') + t('exp.download') + '</button>' +
-      '<button class="btn ghost" type="button" id="restore-btn" data-act="restore">' + icon('upload') + t('exp.restore') + '</button>' +
+    var backupBtns = '<div class="set-actions"><button class="btn ghost" type="button" id="backup-download" data-act="backup">' + icon('download') + t('exp.download') + '</button>' +
+      '<button class="btn ghost" type="button" id="restore-btn" data-act="restore">' + icon('upload') + t('exp.restore') + '</button></div>' +
       '<input type="file" id="restore-file" accept="application/json,.json" hidden>';
     var importConfirm = pendingImport ? setConfirm('import-confirm', t('exp.confirm', {
       cur: '<strong>' + t('exp.records', { count: countRecords(state) }) + '</strong>', inc: '<strong>' + t('exp.records', { count: pendingImport.count }) + '</strong>',
       file: esc(pendingImport.name), saved: esc(savedText(pendingImport.exported)) }), t('exp.replace'), 'importgo', 'importcancel') : '';
-    var dataRows = [setRow(t('exp.full'), t('exp.fullDesc'), backupBtns, { extra: importConfirm }),
+    var dataRows = [setRow(t('exp.full'), t('exp.fullDesc'), backupBtns, { layout: 'block', extra: importConfirm }),
       setRow(t('set.exportTitle'), t('set.exportDesc'), '<button class="btn ghost" type="button" data-act="exportcsv">' + icon('download') + t('set.downloadCsv') + '</button>')];
     if (!state.cards.length) dataRows.push(setRow(t('set.sampleTitle'), t('set.sampleDesc'), '<button class="btn ghost" type="button" data-act="demo">' + icon('spark') + t('act.loadSample') + '</button>'));
     h += setSection('set-data', esc(t('set.data')), t('set.dataHint'), dataRows);
