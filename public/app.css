@@ -39,5 +39,8 @@
 .art-card.a1 { background: linear-gradient(150deg, #3A55E8, #1A2A8F); }
 .art-card.a2 { background: linear-gradient(150deg, #1E2220, #0B0D0C); }
 
-/* Phones under 390px: the language toggle takes the room the "Tracker" suffix used, so the top bar shows the short brand. */
-@media (max-width: 389px) { .side .brand-name span { display: none; } }
+/* Phones: five tool buttons (hub, theme, language, privacy, lock) leave little room, so the top bar shortens the brand step by step. */
+.brand-name b { font-weight: inherit; }
+@media (max-width: 479px) { .side .brand-name span { display: none; } }
+@media (max-width: 399px) { .side .brand-name b { display: none; } }
+@media (max-width: 349px) { .side .brand-name { display: none; } }

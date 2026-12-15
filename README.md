@@ -15,6 +15,7 @@ A self-hosted web app to track credit card bills and transactions in Indonesian 
 - **Cards:** limit, statement closing day, payment due day, annual fee. Balances are calculated from transactions.
 - **Billing:** statements with minimum due, status (Upcoming, Due soon, Min paid, Overdue, Paid). "Record payment" also creates a Payment transaction, so balances stay correct.
 - **Settings:** edit categories and labels, change PIN, download a full backup or restore one, export transactions as CSV, reset data.
+- **Hide amounts:** the eye button (or *Settings > Appearance*) masks every amount on screen. The choice is stored in the browser under the `suite-hide` key, shared by every suite app on the same origin and synced across open tabs. Percentages, edit forms, exports and backups are not masked.
 - English and Indonesian interface, light / dark / system theme, bottom navigation on phones.
 - Personal use: one owner, unlocked with a 6-digit PIN. No usernames.
 

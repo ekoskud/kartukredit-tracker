@@ -21,7 +21,10 @@
   var te = function (key, vars) { var v = {}; for (var k in vars || {}) v[k] = typeof vars[k] === 'string' ? esc(vars[k]) : vars[k]; return t(key, v); };
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
   var fmt = new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 });
-  var rp = function (n) { return fmt.format(Math.round(n || 0)); };
+  // Every amount shown as content goes through rp(), so "Hide amounts" (privacy.js) masks all of them.
+  var rp = function (n) { return SuitePrivacy.hidden ? SuitePrivacy.MASK : fmt.format(Math.round(n || 0)); };
+  // Transaction amount with a minus for payments and refunds; no stray sign next to the mask.
+  var rpTx = function (x) { return (!SuitePrivacy.hidden && (x.type === 'Payment' || x.type === 'Refund') ? '−' : '') + rp(x.amount); };
   var pct = function (n) { return (n * 100).toFixed(1).replace('.', ',') + '%'; };
   function iso(d) { var p = function (x) { return String(x).padStart(2, '0'); }; return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }
   function todayISO() { return iso(new Date()); }
@@ -48,6 +51,8 @@
     search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>',
     x: '<path d="M6 6l12 12M18 6L6 18"/>',
     arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+    eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.75"/>',
+    eyeoff: '<path d="M3 3l18 18M10.6 5.6A9.6 9.6 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a16 16 0 0 1-3 3.7M6.7 6.7C4 8.4 2.5 12 2.5 12S6 18.5 12 18.5a9 9 0 0 0 4.9-1.4M10 10a2.75 2.75 0 0 0 4 4"/>',
     lock: '<rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/>',
     check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
     alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/>',
@@ -78,6 +83,35 @@
     var l = esc(t('lang.label'));
     return '<button type="button" class="iconbtn lang-btn compact" data-lang-toggle title="' + l + '" aria-label="' + l + '">' + I18N.code + '</button>';
   }
+
+  /* ---------- hide amounts ---------- */
+  // Suite-wide setting (privacy.js, localStorage "suite-hide"), synced across tabs and apps.
+  function privacyTitle() { return t(SuitePrivacy.hidden ? 'privacy.show' : 'privacy.hide'); }
+  function privacyIcon() { return icon(SuitePrivacy.hidden ? 'eyeoff' : 'eye'); }
+  function privacyBtn() {
+    return '<button type="button" class="iconbtn compact privacy-btn" data-act="privacy" aria-pressed="' + SuitePrivacy.hidden + '" aria-label="' + esc(t('privacy.hide')) + '" title="' + esc(privacyTitle()) + '">' + privacyIcon() + '</button>';
+  }
+  // Copy changed text from b into a. Both are renders of the same state, so only amounts differ; if the structure
+  // moved on (e.g. the day changed), that part is replaced. The open sheet (#layer) is never touched.
+  function syncText(a, b) {
+    if (a.id === 'layer') return;
+    if (a.nodeType === 3 && b.nodeType === 3) { if (a.data !== b.data) a.data = b.data; return; }
+    var ac = Array.from(a.childNodes), bc = Array.from(b.childNodes);
+    if (a.nodeName !== b.nodeName || ac.length !== bc.length) { a.replaceWith(b); return; }
+    ac.forEach(function (n, i) { syncText(n, bc[i]); });
+  }
+  // Changed here, in another tab or in another app: update in place, so focus, scroll, open sheets and typing survive.
+  SuitePrivacy.onChange(function (hidden) {
+    if (!state || state.user.needsPin) return;
+    Array.prototype.forEach.call(document.querySelectorAll('.privacy-btn'), function (b) {
+      b.setAttribute('aria-pressed', String(hidden)); b.title = privacyTitle(); b.innerHTML = privacyIcon();
+    });
+    var sw = $('.switch[data-act="privacy"]'); if (sw) sw.setAttribute('aria-checked', String(hidden));
+    var tmp = document.createElement('div'); tmp.innerHTML = shellHtml();
+    syncText($('.shell'), tmp.firstChild);
+    var pf = $('.payform'), bill = pf && state.statements.find(function (b) { return b.id === Number(pf.dataset.bill); });
+    if (bill) $('#pay-rem').textContent = rp(billInfo(bill).rem);
+  });
 
   // Optional link back to the hub dashboard (server HUB_URL); hidden when not configured.
   // Same markup in every suite app: labelled pill on wide screens, icon-only button on phones (see shared.css).
@@ -315,7 +349,7 @@
       state.transactions.slice(0, 6).forEach(function (x) {
         var credit = x.type === 'Payment' || x.type === 'Refund';
         h += '<div class="listrow"><span class="mono-av" aria-hidden="true">' + esc((x.desc || '?').charAt(0).toUpperCase()) + '</span><div class="lr-main"><span class="lr-t">' + esc(x.desc) + '</span><span class="lr-s">' + dshow(x.date) + ' · ' + esc(cardName(x.cardId)) + ' · ' + esc(x.cat) + '</span></div>' +
-          '<span class="lr-amt num' + (credit ? ' credit' : '') + '">' + (credit ? '−' : '') + rp(x.amount) + '</span></div>';
+          '<span class="lr-amt num' + (credit ? ' credit' : '') + '">' + rpTx(x) + '</span></div>';
       });
       h += '</section>';
     }
@@ -468,7 +502,7 @@
       var credit = t.type === 'Payment' || t.type === 'Refund';
       var on = sel.has(t.id);
       return '<tr class="' + (on ? 'selected' : '') + '"><td class="chk"><input type="checkbox" data-sel="' + t.id + '" aria-label="' + te('tx.selectRowAria', { name: t.desc }) + '"' + (on ? ' checked' : '') + '></td>' +
-        '<td class="nowrap">' + dshow(t.date) + '</td><td class="muted nowrap">' + esc(cardName(t.cardId)) + '</td><td class="desc"><span class="d">' + esc(t.desc) + '</span>' + chipsFor(t) + '</td><td class="muted">' + esc(t.cat) + '</td><td><span class="type ' + cls + '">' + esc(typeText(t.type)) + '</span></td><td class="num amt' + (credit ? ' credit' : '') + '">' + (credit ? '−' : '') + rp(t.amount) + '</td>' +
+        '<td class="nowrap">' + dshow(t.date) + '</td><td class="muted nowrap">' + esc(cardName(t.cardId)) + '</td><td class="desc"><span class="d">' + esc(t.desc) + '</span>' + chipsFor(t) + '</td><td class="muted">' + esc(t.cat) + '</td><td><span class="type ' + cls + '">' + esc(typeText(t.type)) + '</span></td><td class="num amt' + (credit ? ' credit' : '') + '">' + rpTx(t) + '</td>' +
         '<td class="acts">' + rowActs('tx' + t.id, t.id, 'edittx', 'deltx') + '</td></tr>';
     }).join('');
     return { head: head, sel: selHtml(), rows: rows, pager: pagerHtml('tx', info), some: pageSome && !pageAll };
@@ -605,7 +639,9 @@
     h += setSection('set-appearance', t('settings.appearance'), t('settings.appearanceDesc'), [
       setRow(t('settings.theme'), null, segmented('set-theme-l', THEMES.map(function (x) { return [x, t('theme.' + x)]; }), SuiteTheme.value, 'settheme'), { labelId: 'set-theme-l' }),
       // Language names are endonyms and never translated.
-      setRow(t('lang.label'), null, segmented('set-lang-l', [['en', 'English', 'en'], ['id', 'Bahasa Indonesia', 'id']], I18N.lang, 'setlang'), { labelId: 'set-lang-l' })
+      setRow(t('lang.label'), null, segmented('set-lang-l', [['en', 'English', 'en'], ['id', 'Bahasa Indonesia', 'id']], I18N.lang, 'setlang'), { labelId: 'set-lang-l' }),
+      setRow(t('privacy.hide'), t('set.hide.hint'), '<button class="switch" type="button" role="switch" data-act="privacy" aria-checked="' + SuitePrivacy.hidden + '" aria-labelledby="set-hide-l"><span class="knob"></span></button>',
+        { labelId: 'set-hide-l', layout: 'inline' })
     ]);
 
     var chips = '<div class="chips">' + state.categories.map(function (c) {
@@ -659,7 +695,7 @@
     return '<div' + (cls ? ' class="' + cls + '"' : '') + '><label for="' + id + '">' + label + '</label><input id="' + id + '" class="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" autocomplete="' + autocomplete + '" title="' + t('auth.sixDigits') + '" placeholder="••••••" required></div>';
   }
   function brandMark() { return '<span class="brand-mark" aria-hidden="true"><i></i></span>'; }
-  function brand() { return '<div class="brand">' + brandMark() + '<span class="brand-name">Kartu Kredit<span>Tracker</span></span></div>'; }
+  function brand() { return '<div class="brand">' + brandMark() + '<span class="brand-name">Kartu<b>&nbsp;Kredit</b><span>Tracker</span></span></div>'; }
   function authShell(inner) {
     return '<div class="auth-wrap"><div class="auth-art" aria-hidden="true"><div class="art-card a1"></div><div class="art-card a2"></div><div class="art-copy"><p class="eyebrow">' + t('auth.eyebrow') + '</p><p class="art-title"><span>' + t('auth.tag1') + '</span> <span>' + t('auth.tag2') + '</span></p></div></div>' +
       '<div class="auth-pane"><div class="auth-top">' + brand() + '<div class="auth-tools">' + hubLink() + themeBtn('compact') + langBtn() + '</div></div><div class="auth">' + inner + '</div><p class="auth-foot">' + icon('lock') + t('auth.foot') + '</p></div></div>';
@@ -767,7 +803,7 @@
     if (!b) return;
     var i = billInfo(b);
     var def = b.minDue > b.paid && b.minDue < i.rem ? b.minDue - b.paid : i.rem;
-    var html = '<div class="paysum"><span>' + esc(cardName(b.cardId)) + '</span><span class="muted small">' + t('sheet.remaining') + '</span><b class="num">' + rp(i.rem) + '</b></div>' +
+    var html = '<div class="paysum"><span>' + esc(cardName(b.cardId)) + '</span><span class="muted small">' + t('sheet.remaining') + '</span><b class="num" id="pay-rem">' + rp(i.rem) + '</b></div>' +
       '<form class="payform" data-bill="' + b.id + '"><div class="fields">' +
       '<div><label for="p-amt">' + t('sheet.amountPaid') + '</label><input id="p-amt" type="number" min="1" step="1" required value="' + def + '"></div>' +
       '<div><label for="p-date">' + t('sheet.payDate') + '</label><input id="p-date" type="date" required value="' + todayISO() + '"></div>' +
@@ -800,18 +836,21 @@
     function focusFirst(sel) { var f = $(sel); if (f) f.focus(); }
     if (!state) { root.innerHTML = vLogin(); focusFirst('#a-cur, #a-pin'); return; }
     if (state.user.needsPin) { root.innerHTML = vSetPin(); focusFirst('#pin-cur'); return; }
+    root.innerHTML = shellHtml();
+    if (tab === 'transactions') { var cb = $('#selpage'); if (cb) cb.indeterminate = txPart().some; }
+  }
+  function shellHtml() {
     var openCount = state.statements.filter(function (b) { return billInfo(b).rem > 0; }).length;
     var navItems = [['dashboard', null], ['transactions', state.transactions.length], ['cards', state.cards.length], ['billing', openCount || null], ['settings', null]];
     var link = function (x) { return '<a href="#' + x[0] + '"' + (x[0] === tab ? ' aria-current="page"' : '') + '>' + icon(x[0]) + '<span class="nl">' + t('nav.' + x[0]) + '</span>' + (x[1] != null ? '<span class="n">' + x[1] + '</span>' : '') + '</a>'; };
     var body = tab === 'dashboard' ? vDashboard() : tab === 'transactions' ? vTransactions() : tab === 'cards' ? vCards() : tab === 'billing' ? vBilling() : vSettings();
-    root.innerHTML = '<div class="shell">' +
+    return '<div class="shell">' +
       '<aside class="side"><a class="brand-link" href="#dashboard" aria-label="' + t('nav.homeAria') + '">' + brand() + '</a>' +
       '<nav class="navlist" aria-label="' + t('nav.sections') + '">' + navItems.map(link).join('') + '</nav>' +
-      '<div class="tools">' + hubLink() + themeBtn('compact') + langBtn() + '<button class="iconbtn compact" type="button" data-act="logout" aria-label="' + t('lock.aria') + '" title="' + t('lock.title') + '">' + icon('lock') + '</button></div></aside>' +
+      '<div class="tools">' + hubLink() + themeBtn('compact') + langBtn() + privacyBtn() + '<button class="iconbtn compact" type="button" data-act="logout" aria-label="' + t('lock.aria') + '" title="' + t('lock.title') + '">' + icon('lock') + '</button></div></aside>' +
       '<div class="content">' + pageHead() + '<main class="view">' + body + '</main></div>' +
       '<nav class="bottom" aria-label="' + t('nav.sections') + '">' + navItems.map(link).join('') + '</nav>' +
       '<div id="layer"></div></div>';
-    if (tab === 'transactions') { var cb = $('#selpage'); if (cb) cb.indeterminate = txPart().some; }
   }
 
   function route() {
@@ -940,9 +979,10 @@
     if (a === 'lfdone') { lfOpen(false, true); return; }
     if (a === 'lfclear') { filt.labels = []; filt.match = 'any'; lfSync(); return; }
     if (a === 'lfmatch') { filt.match = el.dataset.m; lfSync(); return; }
-    if (['deltx', 'delcard', 'delbill', 'dellbl', 'reset', 'resetgo'].indexOf(a) < 0 && confirmDel) confirmDel = null;
+    if (['deltx', 'delcard', 'delbill', 'dellbl', 'reset', 'resetgo', 'privacy'].indexOf(a) < 0 && confirmDel) confirmDel = null;
     if (a === 'closesheet') closeSheet();
     else if (a === 'theme') { SuiteTheme.cycle(); var tb = $('[data-act="theme"]'); if (tb) tb.focus(); }
+    else if (a === 'privacy') SuitePrivacy.toggle();
     else if (a === 'settheme') SuiteTheme.set(el.dataset.v);
     else if (a === 'setlang') { var lv = el.dataset.v; I18N.set(lv); var lb = $('[data-act="setlang"][data-v="' + lv + '"]'); if (lb) lb.focus(); }
     else if (a === 'newtx') openTxSheet(null, el);
