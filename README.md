@@ -14,7 +14,7 @@ A self-hosted web app to track credit card bills and transactions in Indonesian 
   - **PDF export:** tick the rows you want (the header checkbox selects the page, and *Select all N matching* selects everything the current filter shows), then click *Export PDF*. The PDF is A4 landscape, follows your current sort order, shows label chips, and ends with a summary of purchases, fees, refunds, payments and the net change in balance.
 - **Cards:** limit, statement closing day, payment due day, annual fee. Balances are calculated from transactions.
 - **Billing:** statements with minimum due, status (Upcoming, Due soon, Min paid, Overdue, Paid). "Record payment" also creates a Payment transaction, so balances stay correct.
-- **Settings:** edit categories and labels, change PIN, back up all transactions as CSV, reset data.
+- **Settings:** edit categories and labels, change PIN, download a full backup or restore one, export transactions as CSV, reset data.
 - English and Indonesian interface, light / dark / system theme, bottom navigation on phones.
 - Personal use: one owner, unlocked with a 6-digit PIN. No usernames.
 
@@ -92,7 +92,9 @@ The interface is available in English (default) and Indonesian. The **EN / ID** 
 
 ## Backup and restore
 
-Everything is stored in one file, `data/tracker.db` (plus `tracker.db-wal` and `tracker.db-shm` while running).
+**In the app:** *Settings > Data & backup > Download backup* saves everything (cards, categories, labels, transactions, statements) to one JSON file, `kartukredit-tracker-backup-YYYY-MM-DD.json`. *Restore from backup* replaces all data with the contents of such a file (up to 20 MB), on this or another server. The file is checked completely first; if anything in it is invalid, nothing changes. The PIN is never in the file and stays as it is.
+
+**On the server:** everything is stored in one file, `data/tracker.db` (plus `tracker.db-wal` and `tracker.db-shm` while running).
 
 - **Automatic:** the server writes a consistent copy of the database (`VACUUM INTO`, safe while running) to `data/backups/` every 24 hours and keeps the last 14 (see `BACKUP_*` above).
 - **Restore a backup:** stop the server, then run `node restore.js data/backups/<file>.db`. It checks the file first and keeps the current database as `tracker.db.before-restore-<time>`. With Docker:
@@ -104,7 +106,8 @@ Everything is stored in one file, `data/tracker.db` (plus `tracker.db-wal` and `
   ```
 
 - **Manual copy:** stop the server and copy the `data` folder.
-- **CSV:** Settings exports all transactions as CSV.
+
+CSV (Settings) and PDF (Transactions) are one-way exports; they cannot be restored.
 
 ### Upgrading
 
@@ -118,7 +121,7 @@ Upgrading from username and password sign-in: the app asks once for your old pas
 npm test
 ```
 
-Runs an end-to-end API test (PIN setup and unlock, cards, transactions, labels, PDF export) and the backup/restore tests against a throwaway database.
+Runs an end-to-end API test (PIN setup and unlock, cards, transactions, labels, PDF export), the in-app backup and restore test, and the database backup/restore tests, all against throwaway databases.
 
 [GitHub Actions](.github/workflows/ci.yml) runs on every push and pull request to `main`: a syntax check of every JavaScript file (`node --check`), the tests on the Node.js version in [`.nvmrc`](.nvmrc), and a Docker build for `linux/amd64` and `linux/arm64` (not pushed). [Dependabot](.github/dependabot.yml) proposes weekly npm, Docker and GitHub Actions updates.
 
@@ -129,7 +132,7 @@ Runs an end-to-end API test (PIN setup and unlock, cards, transactions, labels, 
 - `backup.js`, `restore.js` - automatic backups and the restore command
 - `pdf.js` - small built-in PDF writer used for the transaction export (no dependencies)
 - `public/` - the web app (HTML, CSS, JavaScript, fonts, favicon and icons); `public/strings.js` holds the English and Indonesian texts
-- `test/` - API and backup tests
+- `test/` - API, in-app backup and restore, and database backup tests
 
 ### Changes in 1.4
 

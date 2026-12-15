@@ -45,6 +45,8 @@ const TYPES = ['Purchase', 'Payment', 'Refund', 'Fee/Interest'];
 const MAX_LABELS_PER_TX = 3;
 const MAX_LABELS = 20;
 const LABEL_COLORS = ['#2F5FD0', '#7B3FBF', '#1E7B4F', '#B26A00', '#B3261E', '#0F766E', '#B0307A', '#44546A'];
+const BACKUP_APP = 'kartukredit-tracker';
+const MAX_BACKUP_BYTES = 20 * 1024 * 1024;
 const DEFAULT_LABELS = [['Personal', '#2F5FD0'], ['Work', '#7B3FBF'], ['Family', '#1E7B4F'], ['Reimbursable', '#B26A00'], ['Important', '#B3261E']];
 
 /* ---------------- database ---------------- */
@@ -144,13 +146,14 @@ function sendJson(res, status, obj, headers = {}) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers });
   res.end(body);
 }
-function readBody(req) {
+// invalid: the error for a body that is not a JSON object.
+function readBody(req, { max = 1_000_000, invalid = 'Invalid JSON' } = {}) {
   return new Promise((resolve, reject) => {
     let size = 0, done = false; const chunks = [];
     req.on('data', (c) => {
       if (done) return;
       size += c.length;
-      if (size > 1_000_000) { done = true; reject(new HttpError(413, 'Request too large')); req.resume(); } else chunks.push(c);
+      if (size > max) { done = true; reject(new HttpError(413, 'Request too large')); req.resume(); } else chunks.push(c);
     });
     req.on('end', () => {
       if (done) return;
@@ -158,7 +161,7 @@ function readBody(req) {
       let v;
       try { v = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return reject(bad('Invalid JSON')); }
       // Handlers read fields off the body, so only accept a plain JSON object (not null, arrays or primitives).
-      if (!v || typeof v !== 'object' || Array.isArray(v)) return reject(bad('Invalid JSON'));
+      if (!v || typeof v !== 'object' || Array.isArray(v)) return reject(bad(invalid));
       resolve(v);
     });
     req.on('error', reject);
@@ -182,16 +185,18 @@ function str(v, name, { max = 120, required = true } = {}) {
   if (s.length > max) throw bad(`${name} is too long`);
   return s;
 }
-function money(v, name) {
+// Number() for untrusted JSON: objects and arrays are never numbers (and may throw when coerced).
+const toNum = (v) => (v !== null && typeof v === 'object' ? NaN : Number(v));
+function money(v, name, max = 1e13) {
   const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
-  if (typeof n !== 'number' || !Number.isFinite(n) || n < 0 || n > 1e13) throw bad(`${name} must be a positive number`);
+  if (typeof n !== 'number' || !Number.isFinite(n) || n < 0 || n > max) throw bad(`${name} must be a positive number`);
   // Whole rupiah only, so stored amounts and sums stay exact (no float fractions).
   if (!Number.isInteger(n)) throw bad(`${name} must be a whole number of rupiah`);
   return n;
 }
 function dayOfMonth(v, name) {
   if (v === '' || v == null) return null;
-  const n = Number(v);
+  const n = toNum(v);
   if (!Number.isInteger(n) || n < 1 || n > 31) throw bad(`${name} must be between 1 and 31`);
   return n;
 }
@@ -216,13 +221,17 @@ function ensureLabels(userId) {
   const u = q('SELECT labels_seeded AS s FROM users WHERE id = ?').get(userId);
   if (u && !u.s) seedLabels(userId);
 }
-function labelIds(userId, arr) {
+// resolve(id) returns the stored label id or throws; a restore passes its own to map ids from the file.
+function labelIds(userId, arr, resolve = (id) => ownLabel(userId, id)) {
   if (arr == null) return [];
   if (!Array.isArray(arr)) throw bad('Labels must be a list');
-  const ids = [...new Set(arr.map(Number))];
+  const ids = [...new Set(arr.map(toNum))];
   if (ids.length > MAX_LABELS_PER_TX) throw bad(`A transaction can have up to ${MAX_LABELS_PER_TX} labels`);
-  ids.forEach((id) => { if (!Number.isInteger(id) || !q('SELECT 1 FROM labels WHERE id = ? AND user_id = ?').get(id, userId)) throw bad('Choose your own labels'); });
-  return ids;
+  return ids.map(resolve);
+}
+function ownLabel(userId, id) {
+  if (!Number.isInteger(id) || !q('SELECT 1 FROM labels WHERE id = ? AND user_id = ?').get(id, userId)) throw bad('Choose your own labels');
+  return id;
 }
 function setTxLabels(txId, ids) {
   q('DELETE FROM transaction_labels WHERE transaction_id = ?').run(txId);
@@ -235,6 +244,33 @@ function labelMap(userId) {
     .forEach((r) => { (map[r.t] = map[r.t] || []).push(r.l); });
   return map;
 }
+
+/* record validators, shared by the create/update endpoints and restore; each returns column values in insert order */
+function cardValues(b) {
+  const last4 = str(b.last4, 'Last 4 digits', { max: 4, required: false });
+  if (last4 && !/^\d{1,4}$/.test(last4)) throw bad('Last 4 digits must be numbers');
+  return [str(b.name, 'Card name'), str(b.issuer, 'Issuer', { required: false }), last4, money(b.limit ?? 0, 'Credit limit'),
+    dayOfMonth(b.closeDay, 'Closing day'), dayOfMonth(b.dueDay, 'Due day'), money(b.fee ?? 0, 'Annual fee')];
+}
+function txValues(b, resolveCard) {
+  if (!TYPES.includes(b.type)) throw bad('Choose a valid type');
+  const amount = money(b.amount, 'Amount');
+  if (amount <= 0) throw bad('Amount must be more than zero');
+  return [resolveCard(b.cardId), date(b.date, 'Date'), str(b.desc, 'Description', { max: 200 }), str(b.cat, 'Category', { max: 60 }), b.type, amount];
+}
+function stmtValues(b, resolveCard) {
+  const stmtDate = date(b.stmtDate, 'Statement date'), dueDate = date(b.dueDate, 'Due date');
+  if (dueDate < stmtDate) throw bad('The due date cannot be before the statement date');
+  const stmtBal = money(b.stmtBal, 'Statement balance'), minDue = money(b.minDue ?? 0, 'Minimum due');
+  if (minDue > stmtBal) throw bad('Minimum due cannot be more than the statement balance');
+  return [resolveCard(b.cardId), stmtDate, dueDate, stmtBal, minDue];
+}
+function labelValues(b) {
+  const name = str(b.name, 'Label name', { max: 24 });
+  if (!LABEL_COLORS.includes(b.color)) throw bad('Choose one of the label colors');
+  return [name, b.color];
+}
+const categoryName = (b) => str(b.name, 'Category', { max: 40 });
 
 /* row mappers (API names match the front end) */
 const mapCard = (r) => ({ id: r.id, name: r.name, issuer: r.issuer, last4: r.last4, limit: r.credit_limit, closeDay: r.close_day, dueDay: r.due_day, fee: r.annual_fee });
@@ -332,6 +368,88 @@ function loadSample(userId) {
     addS.run(userId, a, isoOffset(-20), isoOffset(3), 3500000, 175000, 0, '');
     addS.run(userId, b, isoOffset(-15), isoOffset(9), 4800000, 240000, 240000, isoOffset(-2));
   });
+}
+
+/* ---------------- full backup & restore ---------------- */
+const NOT_BACKUP = 'This file is not a Kartu Kredit Tracker backup.';
+// Everything the user entered, in id order. Ids only link records inside the file; restore assigns new ones.
+function backupData(userId) {
+  ensureLabels(userId);
+  const lmap = labelMap(userId);
+  const all = (table) => q(`SELECT * FROM ${table} WHERE user_id = ? ORDER BY id`).all(userId);
+  return {
+    cards: all('cards').map(mapCard),
+    categories: all('categories').map((r) => ({ name: r.name })),
+    labels: all('labels').map((r) => ({ id: r.id, name: r.name, color: r.color })),
+    transactions: all('transactions').map((r) => ({ ...mapTx(r), labels: lmap[r.id] || [] })),
+    statements: all('statements').map(mapStmt),
+  };
+}
+// Checks a whole backup with the same rules as normal edits, without touching the database.
+// Card and label references become positions in the returned lists.
+function readBackup(b) {
+  const d = b.data;
+  if (b.app !== BACKUP_APP || b.version !== 1 || !d || typeof d !== 'object' || Array.isArray(d)) throw bad(NOT_BACKUP);
+  for (const k of ['cards', 'categories', 'labels', 'transactions', 'statements']) if (!Array.isArray(d[k])) throw bad(NOT_BACKUP);
+  const each = (list, kind, fn) => list.map((r, i) => {
+    if (!r || typeof r !== 'object' || Array.isArray(r)) throw bad(`${kind} ${i + 1} in the backup is not valid.`);
+    try { return fn(r, i); } catch (e) {
+      if (e instanceof HttpError) throw bad(`${kind} ${i + 1} in the backup: ${e.message}`);
+      throw e;
+    }
+  });
+  const register = (map, id, i) => {
+    if (!Number.isSafeInteger(id)) throw bad('ID is not valid');
+    if (map.has(id)) throw bad('ID is used more than once');
+    map.set(id, i);
+  };
+  const resolver = (map, message) => (id) => { if (!map.has(id)) throw bad(message); return map.get(id); };
+  // Same comparison as SQLite NOCASE: only ASCII letters are folded.
+  const unique = (seen, name, message) => {
+    const key = name.toWellFormed().replace(/[A-Z]/g, (c) => c.toLowerCase());
+    if (seen.has(key)) throw bad(message);
+    seen.add(key);
+  };
+  const cardPos = new Map(), labelPos = new Map(), catNames = new Set(), labelNames = new Set();
+  const cardOf = resolver(cardPos, 'Card is not in the backup'), labelOf = resolver(labelPos, 'Label is not in the backup');
+  return {
+    cards: each(d.cards, 'Card', (r, i) => { register(cardPos, r.id, i); return cardValues(r); }),
+    categories: each(d.categories, 'Category', (r) => { const n = categoryName(r); unique(catNames, n, 'That category already exists'); return n; }),
+    labels: each(d.labels, 'Label', (r, i) => {
+      if (i >= MAX_LABELS) throw bad(`You can have up to ${MAX_LABELS} labels`);
+      register(labelPos, r.id, i);
+      const v = labelValues(r);
+      unique(labelNames, v[0], 'That label already exists');
+      return v;
+    }),
+    transactions: each(d.transactions, 'Transaction', (r) => ({ v: txValues(r, cardOf), labels: labelIds(null, r.labels, labelOf) })),
+    // Payments add up over time, so the paid total may exceed the limit for a single amount.
+    statements: each(d.statements, 'Statement', (r) => [...stmtValues(r, cardOf),
+      money(r.paid, 'Paid amount', Number.MAX_SAFE_INTEGER), r.paidDate === '' ? '' : date(r.paidDate, 'Payment date')]),
+  };
+}
+// Replaces all user data in one transaction. PIN and sessions are left alone.
+function restoreBackup(userId, data) {
+  const insert = (sql, values) => Number(q(sql).run(userId, ...values).lastInsertRowid);
+  try {
+    tx(() => {
+      for (const table of ['cards', 'categories', 'labels']) q(`DELETE FROM ${table} WHERE user_id = ?`).run(userId); // cards cascade to transactions and statements
+      const cards = data.cards.map((v) => insert('INSERT INTO cards (user_id,name,issuer,last4,credit_limit,close_day,due_day,annual_fee) VALUES (?,?,?,?,?,?,?,?)', v));
+      data.categories.forEach((n) => insert('INSERT INTO categories (user_id,name) VALUES (?,?)', [n]));
+      const labels = data.labels.map((v) => insert('INSERT INTO labels (user_id,name,color) VALUES (?,?,?)', v));
+      for (const { v: [card, ...rest], labels: ls } of data.transactions) {
+        const id = insert('INSERT INTO transactions (user_id,card_id,date,description,category,type,amount) VALUES (?,?,?,?,?,?,?)', [cards[card], ...rest]);
+        if (ls.length) setTxLabels(id, ls.map((l) => labels[l]));
+      }
+      // The matching Payment transactions are already in the backup, so "paid" is stored as is.
+      for (const [card, ...rest] of data.statements) insert('INSERT INTO statements (user_id,card_id,stmt_date,due_date,stmt_balance,min_due,paid,paid_date) VALUES (?,?,?,?,?,?,?,?)', [cards[card], ...rest]);
+      // A backup without labels must stay without labels.
+      q('UPDATE users SET labels_seeded = 1 WHERE id = ?').run(userId);
+    });
+  } catch (e) {
+    if ((e.errcode & 0xff) === 19) throw bad(NOT_BACKUP); // SQLITE_CONSTRAINT: bad input that only the schema caught
+    throw e;
+  }
 }
 
 /* ---------------- API ---------------- */
@@ -445,6 +563,16 @@ async function handleApi(req, res, url) {
     return res.end('﻿' + lines.join('\n'));
   }
 
+  if (p === '/api/export/backup.json' && method === 'GET') {
+    const body = JSON.stringify({ app: BACKUP_APP, version: 1, exported: new Date().toISOString(), data: backupData(user.id) }, null, 2);
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': `attachment; filename="${BACKUP_APP}-backup-${isoOffset(0)}.json"`, 'Cache-Control': 'no-store' });
+    return res.end(body);
+  }
+  if (p === '/api/import' && method === 'POST') {
+    restoreBackup(user.id, readBackup(await readBody(req, { max: MAX_BACKUP_BYTES, invalid: NOT_BACKUP })));
+    return sendJson(res, 200, { ok: true });
+  }
+
   if (p === '/api/export.pdf' && method === 'POST') {
     const b = await readBody(req);
     if (!Array.isArray(b.ids) || !b.ids.length) throw bad('Select at least one transaction');
@@ -486,11 +614,8 @@ async function handleApi(req, res, url) {
   /* cards */
   if (p === '/api/cards' && method === 'POST') {
     const b = await readBody(req);
-    const last4 = str(b.last4, 'Last 4 digits', { max: 4, required: false });
-    if (last4 && !/^\d{1,4}$/.test(last4)) throw bad('Last 4 digits must be numbers');
     const id = Number(q('INSERT INTO cards (user_id,name,issuer,last4,credit_limit,close_day,due_day,annual_fee) VALUES (?,?,?,?,?,?,?,?)')
-      .run(user.id, str(b.name, 'Card name'), str(b.issuer, 'Issuer', { required: false }), last4, money(b.limit ?? 0, 'Credit limit'),
-        dayOfMonth(b.closeDay, 'Closing day'), dayOfMonth(b.dueDay, 'Due day'), money(b.fee ?? 0, 'Annual fee')).lastInsertRowid);
+      .run(user.id, ...cardValues(b)).lastInsertRowid);
     return sendJson(res, 201, { id });
   }
   if ((m = p.match(/^\/api\/cards\/(\d+)$/))) {
@@ -498,11 +623,8 @@ async function handleApi(req, res, url) {
     if (!q('SELECT 1 FROM cards WHERE id = ? AND user_id = ?').get(id, user.id)) throw new HttpError(404, 'Card not found');
     if (method === 'PUT') {
       const b = await readBody(req);
-      const last4 = str(b.last4, 'Last 4 digits', { max: 4, required: false });
-      if (last4 && !/^\d{1,4}$/.test(last4)) throw bad('Last 4 digits must be numbers');
       q('UPDATE cards SET name=?, issuer=?, last4=?, credit_limit=?, close_day=?, due_day=?, annual_fee=? WHERE id=? AND user_id=?')
-        .run(str(b.name, 'Card name'), str(b.issuer, 'Issuer', { required: false }), last4, money(b.limit ?? 0, 'Credit limit'),
-          dayOfMonth(b.closeDay, 'Closing day'), dayOfMonth(b.dueDay, 'Due day'), money(b.fee ?? 0, 'Annual fee'), id, user.id);
+        .run(...cardValues(b), id, user.id);
       return sendJson(res, 200, { ok: true });
     }
     if (method === 'DELETE') { q('DELETE FROM cards WHERE id = ? AND user_id = ?').run(id, user.id); return sendJson(res, 200, { ok: true }); }
@@ -511,13 +633,7 @@ async function handleApi(req, res, url) {
   /* transactions */
   const readTx = async () => {
     const b = await readBody(req);
-    if (!TYPES.includes(b.type)) throw bad('Choose a valid type');
-    const amount = money(b.amount, 'Amount');
-    if (amount <= 0) throw bad('Amount must be more than zero');
-    return {
-      v: [ownCard(user.id, b.cardId), date(b.date, 'Date'), str(b.desc, 'Description', { max: 200 }), str(b.cat, 'Category', { max: 60 }), b.type, amount],
-      labels: labelIds(user.id, b.labels),
-    };
+    return { v: txValues(b, (id) => ownCard(user.id, id)), labels: labelIds(user.id, b.labels) };
   };
   if (p === '/api/transactions' && method === 'POST') {
     const { v, labels } = await readTx();
@@ -545,12 +661,8 @@ async function handleApi(req, res, url) {
   /* statements */
   if (p === '/api/statements' && method === 'POST') {
     const b = await readBody(req);
-    const stmtDate = date(b.stmtDate, 'Statement date'), dueDate = date(b.dueDate, 'Due date');
-    if (dueDate < stmtDate) throw bad('The due date cannot be before the statement date');
-    const stmtBal = money(b.stmtBal, 'Statement balance'), minDue = money(b.minDue ?? 0, 'Minimum due');
-    if (minDue > stmtBal) throw bad('Minimum due cannot be more than the statement balance');
     const id = Number(q('INSERT INTO statements (user_id,card_id,stmt_date,due_date,stmt_balance,min_due) VALUES (?,?,?,?,?,?)')
-      .run(user.id, ownCard(user.id, b.cardId), stmtDate, dueDate, stmtBal, minDue).lastInsertRowid);
+      .run(user.id, ...stmtValues(b, (c) => ownCard(user.id, c))).lastInsertRowid);
     return sendJson(res, 201, { id });
   }
   if ((m = p.match(/^\/api\/statements\/(\d+)(\/pay)?$/))) {
@@ -591,14 +703,8 @@ async function handleApi(req, res, url) {
     });
     return sendJson(res, 200, { updated, skipped });
   }
-  const readLabel = async () => {
-    const b = await readBody(req);
-    const name = str(b.name, 'Label name', { max: 24 });
-    if (!LABEL_COLORS.includes(b.color)) throw bad('Choose one of the label colors');
-    return [name, b.color];
-  };
   if (p === '/api/labels' && method === 'POST') {
-    const [name, color] = await readLabel();
+    const [name, color] = labelValues(await readBody(req));
     if (q('SELECT COUNT(*) AS n FROM labels WHERE user_id = ?').get(user.id).n >= MAX_LABELS) throw bad(`You can have up to ${MAX_LABELS} labels`);
     if (q('SELECT 1 FROM labels WHERE user_id = ? AND name = ?').get(user.id, name)) throw new HttpError(409, 'That label already exists');
     return sendJson(res, 201, { id: Number(q('INSERT INTO labels (user_id,name,color) VALUES (?,?,?)').run(user.id, name, color).lastInsertRowid) });
@@ -610,8 +716,7 @@ async function handleApi(req, res, url) {
 
   /* categories */
   if (p === '/api/categories' && method === 'POST') {
-    const b = await readBody(req);
-    const name = str(b.name, 'Category', { max: 40 });
+    const name = categoryName(await readBody(req));
     if (q('SELECT 1 FROM categories WHERE user_id = ? AND name = ? COLLATE NOCASE').get(user.id, name)) throw new HttpError(409, 'That category already exists');
     return sendJson(res, 201, { id: Number(q('INSERT INTO categories (user_id,name) VALUES (?,?)').run(user.id, name).lastInsertRowid) });
   }

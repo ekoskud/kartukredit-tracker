@@ -6,6 +6,8 @@
   var pg = { tx: { page: 1, size: loadSize('tx') }, bill: { page: 1, size: loadSize('bill') } };
   function loadSize(k) { try { var n = Number(localStorage.getItem('kk-size-' + k)); return [10, 25, 50, 100].indexOf(n) >= 0 ? n : 25; } catch (e) { return 25; } }
   function saveSize(k, n) { try { localStorage.setItem('kk-size-' + k, String(n)); } catch (e) {} }
+  var MAX_BACKUP_BYTES = 20 * 1024 * 1024;
+  var pendingImport = null; // backup file waiting for confirmation in Settings
   var confirmDel = null, filt = freshFilt(), busy = false, opener = null;
   function freshFilt() { return { q: '', card: '', labels: [], match: 'any', pay: '' }; }
   var sel = new Set(), txView = { pageIds: [], matchIds: [] };
@@ -41,6 +43,7 @@
     moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
     system: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
     download: '<path d="M12 4v11"/><path d="M7 10l5 5 5-5"/><path d="M5 20h14"/>',
+    upload: '<path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M5 20h14"/>',
     file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/>',
     search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4-4"/>',
     x: '<path d="M6 6l12 12M18 6L6 18"/>',
@@ -119,7 +122,7 @@
     });
   }
   function signedOut() {
-    state = null; sel.clear(); filt = freshFilt(); confirmDel = null;
+    state = null; sel.clear(); filt = freshFilt(); confirmDel = null; pendingImport = null;
     closeSheet(true); render();
   }
   function reload() {
@@ -487,6 +490,53 @@
       t('tx.pdfReady', { count: ids.length }));
   }
 
+  /* ---------- full backup & restore (Settings) ---------- */
+  function countRecords(d) {
+    return ['cards', 'transactions', 'statements'].reduce(function (n, k) { return n + (Array.isArray(d[k]) ? d[k].length : 0); }, 0);
+  }
+  function savedText(exported) {
+    var d = new Date(typeof exported === 'string' ? exported : NaN);
+    return isNaN(d) ? '' : t('exp.saved', { date: dshow(iso(d)) });
+  }
+  function focusId(id) { var el = document.getElementById(id); if (el) el.focus(); }
+  function pickBackup(f) {
+    if (!f) return;
+    if (f.size > MAX_BACKUP_BYTES) { toast(t('exp.tooLarge')); return; }
+    f.text().then(function (txt) {
+      var j;
+      try { j = JSON.parse(txt); } catch (e) { throw new Error(t('exp.notJson')); }
+      if (!j || j.app !== 'kartukredit-tracker' || !j.data) throw new Error(t('exp.notBackup'));
+      if (!state || tab !== 'settings' || busy) return;
+      pendingImport = { body: j, name: f.name, count: countRecords(j.data), exported: j.exported };
+      render(); focusId('import-confirm');
+    }).catch(function (e) { toast(e.message); });
+  }
+  function cancelImport() { pendingImport = null; render(); focusId('restore-btn'); }
+  function dataBusy(on) { Array.prototype.forEach.call(document.querySelectorAll('#set-data button'), function (b) { b.disabled = on; }); }
+  function downloadBackup() {
+    if (busy) return;
+    dataBusy(true);
+    act(function () { return download('GET', '/api/export/backup.json', undefined, 'kartukredit-tracker-backup-' + todayISO() + '.json'); })
+      .then(function () { dataBusy(false); focusId('backup-download'); });
+  }
+  function runImport() {
+    if (busy || !pendingImport) return;
+    var body = pendingImport.body;
+    dataBusy(true);
+    act(function () {
+      return api('POST', '/api/import', body).then(function () {
+        // Restored records have new ids, so filters, selection and pages start over.
+        pendingImport = null; sel.clear(); filt = freshFilt(); pg.tx.page = pg.bill.page = 1;
+        return reload();
+      });
+    }, t('exp.restored')).then(function () {
+      if (!state) return;
+      if (!pendingImport && $('#import-confirm')) render(); // restored, but the refresh failed
+      dataBusy(false);
+      focusId(pendingImport ? 'import-confirm' : 'restore-btn');
+    });
+  }
+
   function vCards() {
     var h = emptyBanner();
     if (state.cards.length) h += '<div class="cardgrid">' + state.cards.map(function (c) { return cardVisual(c, true); }).join('') + '</div>';
@@ -582,7 +632,14 @@
       setRow(t('settings.lockNow'), t('settings.lockNowDesc'), '<button class="btn ghost" type="button" data-act="logout">' + icon('lock') + t('settings.lockNow') + '</button>')
     ]);
 
-    var dataRows = [setRow(t('set.exportTitle'), t('set.exportDesc'), '<button class="btn ghost" type="button" data-act="exportcsv">' + icon('download') + t('set.downloadCsv') + '</button>')];
+    var backupBtns = '<button class="btn ghost" type="button" id="backup-download" data-act="backup">' + icon('download') + t('exp.download') + '</button>' +
+      '<button class="btn ghost" type="button" id="restore-btn" data-act="restore">' + icon('upload') + t('exp.restore') + '</button>' +
+      '<input type="file" id="restore-file" accept="application/json,.json" hidden>';
+    var importConfirm = pendingImport ? setConfirm('import-confirm', t('exp.confirm', {
+      cur: '<strong>' + t('exp.records', { count: countRecords(state) }) + '</strong>', inc: '<strong>' + t('exp.records', { count: pendingImport.count }) + '</strong>',
+      file: esc(pendingImport.name), saved: esc(savedText(pendingImport.exported)) }), t('exp.replace'), 'importgo', 'importcancel') : '';
+    var dataRows = [setRow(t('exp.full'), t('exp.fullDesc'), backupBtns, { extra: importConfirm }),
+      setRow(t('set.exportTitle'), t('set.exportDesc'), '<button class="btn ghost" type="button" data-act="exportcsv">' + icon('download') + t('set.downloadCsv') + '</button>')];
     if (!state.cards.length) dataRows.push(setRow(t('set.sampleTitle'), t('set.sampleDesc'), '<button class="btn ghost" type="button" data-act="demo">' + icon('spark') + t('act.loadSample') + '</button>'));
     h += setSection('set-data', esc(t('set.data')), t('set.dataHint'), dataRows);
 
@@ -759,7 +816,7 @@
 
   function route() {
     tab = parseTab();
-    confirmDel = null;
+    confirmDel = null; pendingImport = null;
     closeSheet(true);
     render();
     window.scrollTo(0, 0);
@@ -836,7 +893,8 @@
   });
   document.addEventListener('change', function (ev) {
     var t = ev.target;
-    if (t.id === 'f-card') { filt.card = t.value; pg.tx.page = 1; applyPage('tx'); }
+    if (t.id === 'restore-file') pickBackup(t.files && t.files[0]);
+    else if (t.id === 'f-card') { filt.card = t.value; pg.tx.page = 1; applyPage('tx'); }
     else if (t.id === 'f-pay') { filt.pay = t.value; pg.tx.page = 1; applyPage('tx'); }
     else if (t.dataset && t.dataset.flbl) {
       var fv = t.dataset.flbl === 'none' ? 'none' : Number(t.dataset.flbl);
@@ -910,6 +968,10 @@
     else if (a === 'selclear') { sel.clear(); applyTx(); }
     else if (a === 'exportpdf') exportPdf();
     else if (a === 'exportcsv') act(function () { return download('GET', '/api/export.csv?lang=' + I18N.lang, undefined, 'transaksi-kartu-kredit.csv'); });
+    else if (a === 'backup') downloadBackup();
+    else if (a === 'restore') { var rf = $('#restore-file'); rf.value = ''; rf.click(); }
+    else if (a === 'importgo') runImport();
+    else if (a === 'importcancel') cancelImport();
     else if (a === 'dellbl') twoStep('lbl' + id, function () { return api('DELETE', '/api/labels/' + id).then(reload); }, t('toast.labelDeleted'));
     else if (a === 'cancelconfirm') { render(); }
     else if (a === 'logout') { act(function () { return api('POST', '/api/auth/logout').then(function () { authStatus = 'pin'; signedOut(); }); }); }
@@ -934,6 +996,7 @@
     else if (e.key === 'Escape' && confirmDel === 'reset' && e.target.closest && e.target.closest('.set-confirm')) {
       e.preventDefault(); confirmDel = null; render(); var rt = $('[data-act="reset"]'); if (rt) rt.focus();
     }
+    else if (e.key === 'Escape' && pendingImport && !busy && e.target.closest && e.target.closest('#set-data .set-confirm')) { e.preventDefault(); cancelImport(); }
   });
 
   fetch(apiUrl('/api/config')).then(function (r) { return r.json(); }).then(function (c) { authStatus = c.auth || 'pin'; hubUrl = c.hubUrl || ''; }).catch(function () {})
