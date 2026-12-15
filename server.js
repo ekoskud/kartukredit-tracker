@@ -118,11 +118,23 @@ CREATE TABLE IF NOT EXISTS statements (
   paid REAL NOT NULL DEFAULT 0,
   paid_date TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS limit_groups (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL COLLATE NOCASE,
+  credit_limit REAL NOT NULL,
+  UNIQUE (user_id, name)
+);
 `);
 
 try { db.exec('ALTER TABLE users ADD COLUMN labels_seeded INTEGER NOT NULL DEFAULT 0'); } catch (e) { /* column already exists */ }
 // pin_set = 0 marks accounts created before PIN login; their pass_hash still holds the old password until they choose a PIN.
 try { db.exec('ALTER TABLE users ADD COLUMN pin_set INTEGER NOT NULL DEFAULT 0'); } catch (e) { /* column already exists */ }
+
+// Cards in the same group share one credit limit; their own credit_limit is kept for when they leave.
+try { db.exec('ALTER TABLE cards ADD COLUMN limit_group_id INTEGER REFERENCES limit_groups(id) ON DELETE SET NULL'); } catch (e) { /* column already exists */ }
+// A release without groups may have deleted cards in the meantime and left groups without cards.
+db.exec('DELETE FROM limit_groups WHERE NOT EXISTS (SELECT 1 FROM cards WHERE limit_group_id = limit_groups.id)');
 
 function tx(fn) {
   db.exec('BEGIN');
@@ -211,6 +223,13 @@ function ownCard(userId, id) {
   if (!c) throw bad('Choose one of your cards');
   return c.id;
 }
+function ownLimitGroup(userId, id) {
+  if (!Number.isInteger(id) || !q('SELECT 1 FROM limit_groups WHERE id = ? AND user_id = ?').get(id, userId)) throw bad('Choose one of your shared limits');
+  return id;
+}
+function dropEmptyLimitGroups(userId) {
+  q('DELETE FROM limit_groups WHERE user_id = ? AND NOT EXISTS (SELECT 1 FROM cards WHERE limit_group_id = limit_groups.id)').run(userId);
+}
 
 function seedLabels(userId) {
   const ins = q('INSERT OR IGNORE INTO labels (user_id,name,color) VALUES (?,?,?)');
@@ -270,10 +289,16 @@ function labelValues(b) {
   if (!LABEL_COLORS.includes(b.color)) throw bad('Choose one of the label colors');
   return [name, b.color];
 }
+function limitGroupValues(b) {
+  const name = str(b.name, 'Shared limit name', { max: 40 }), limit = money(b.limit, 'Shared limit');
+  if (limit <= 0) throw bad('Shared limit must be more than zero');
+  return [name, limit];
+}
 const categoryName = (b) => str(b.name, 'Category', { max: 40 });
 
 /* row mappers (API names match the front end) */
-const mapCard = (r) => ({ id: r.id, name: r.name, issuer: r.issuer, last4: r.last4, limit: r.credit_limit, closeDay: r.close_day, dueDay: r.due_day, fee: r.annual_fee });
+const mapCard = (r) => ({ id: r.id, name: r.name, issuer: r.issuer, last4: r.last4, limit: r.credit_limit, closeDay: r.close_day, dueDay: r.due_day, fee: r.annual_fee, limitGroupId: r.limit_group_id });
+const mapLimitGroup = (r) => ({ id: r.id, name: r.name, limit: r.credit_limit });
 const mapTx = (r) => ({ id: r.id, cardId: r.card_id, date: r.date, desc: r.description, cat: r.category, type: r.type, amount: r.amount });
 const mapStmt = (r) => ({ id: r.id, cardId: r.card_id, stmtDate: r.stmt_date, dueDate: r.due_date, stmtBal: r.stmt_balance, minDue: r.min_due, paid: r.paid, paidDate: r.paid_date });
 
@@ -383,14 +408,17 @@ function backupData(userId) {
     labels: all('labels').map((r) => ({ id: r.id, name: r.name, color: r.color })),
     transactions: all('transactions').map((r) => ({ ...mapTx(r), labels: lmap[r.id] || [] })),
     statements: all('statements').map(mapStmt),
+    limitGroups: all('limit_groups').map(mapLimitGroup),
   };
 }
 // Checks a whole backup with the same rules as normal edits, without touching the database.
-// Card and label references become positions in the returned lists.
+// Card, label and shared limit references become positions in the returned lists.
 function readBackup(b) {
   const d = b.data;
   if (b.app !== BACKUP_APP || b.version !== 1 || !d || typeof d !== 'object' || Array.isArray(d)) throw bad(NOT_BACKUP);
   for (const k of ['cards', 'categories', 'labels', 'transactions', 'statements']) if (!Array.isArray(d[k])) throw bad(NOT_BACKUP);
+  const groups = d.limitGroups === undefined ? [] : d.limitGroups; // not in files made before shared limits existed
+  if (!Array.isArray(groups)) throw bad(NOT_BACKUP);
   const each = (list, kind, fn) => list.map((r, i) => {
     if (!r || typeof r !== 'object' || Array.isArray(r)) throw bad(`${kind} ${i + 1} in the backup is not valid.`);
     try { return fn(r, i); } catch (e) {
@@ -412,8 +440,18 @@ function readBackup(b) {
   };
   const cardPos = new Map(), labelPos = new Map(), catNames = new Set(), labelNames = new Set();
   const cardOf = resolver(cardPos, 'Card is not in the backup'), labelOf = resolver(labelPos, 'Label is not in the backup');
+  const groupPos = new Map(), groupNames = new Set(), groupOf = resolver(groupPos, 'Shared limit is not in the backup');
+  const limitGroups = each(groups, 'Shared limit', (r, i) => {
+    register(groupPos, r.id, i);
+    const v = limitGroupValues(r);
+    unique(groupNames, v[0], 'A shared limit with that name already exists');
+    // One card is fine: deleting cards can leave a group with a single card, but never with none.
+    if (!d.cards.some((c) => c && c.limitGroupId === r.id)) throw bad('No card in the backup uses this shared limit');
+    return v;
+  });
   return {
-    cards: each(d.cards, 'Card', (r, i) => { register(cardPos, r.id, i); return cardValues(r); }),
+    limitGroups,
+    cards: each(d.cards, 'Card', (r, i) => { register(cardPos, r.id, i); return { v: cardValues(r), group: r.limitGroupId == null ? null : groupOf(r.limitGroupId) }; }),
     categories: each(d.categories, 'Category', (r) => { const n = categoryName(r); unique(catNames, n, 'That category already exists'); return n; }),
     labels: each(d.labels, 'Label', (r, i) => {
       if (i >= MAX_LABELS) throw bad(`You can have up to ${MAX_LABELS} labels`);
@@ -433,8 +471,9 @@ function restoreBackup(userId, data) {
   const insert = (sql, values) => Number(q(sql).run(userId, ...values).lastInsertRowid);
   try {
     tx(() => {
-      for (const table of ['cards', 'categories', 'labels']) q(`DELETE FROM ${table} WHERE user_id = ?`).run(userId); // cards cascade to transactions and statements
-      const cards = data.cards.map((v) => insert('INSERT INTO cards (user_id,name,issuer,last4,credit_limit,close_day,due_day,annual_fee) VALUES (?,?,?,?,?,?,?,?)', v));
+      for (const table of ['cards', 'limit_groups', 'categories', 'labels']) q(`DELETE FROM ${table} WHERE user_id = ?`).run(userId); // cards cascade to transactions and statements
+      const groups = data.limitGroups.map((v) => insert('INSERT INTO limit_groups (user_id,name,credit_limit) VALUES (?,?,?)', v));
+      const cards = data.cards.map(({ v, group }) => insert('INSERT INTO cards (user_id,name,issuer,last4,credit_limit,close_day,due_day,annual_fee,limit_group_id) VALUES (?,?,?,?,?,?,?,?,?)', [...v, group === null ? null : groups[group]]));
       data.categories.forEach((n) => insert('INSERT INTO categories (user_id,name) VALUES (?,?)', [n]));
       const labels = data.labels.map((v) => insert('INSERT INTO labels (user_id,name,color) VALUES (?,?,?)', v));
       for (const { v: [card, ...rest], labels: ls } of data.transactions) {
@@ -543,6 +582,7 @@ async function handleApi(req, res, url) {
       labels: q('SELECT id, name, color FROM labels WHERE user_id = ? ORDER BY id').all(user.id).map((r) => ({ id: r.id, name: r.name, color: r.color })),
       user: { username: user.username, needsPin: user.needsPin },
       cards: q('SELECT * FROM cards WHERE user_id = ? ORDER BY id').all(user.id).map(mapCard),
+      limitGroups: q('SELECT * FROM limit_groups WHERE user_id = ? ORDER BY id').all(user.id).map(mapLimitGroup),
       categories: q('SELECT id, name FROM categories WHERE user_id = ? ORDER BY id').all(user.id).map((r) => ({ id: r.id, name: r.name })),
       transactions: q('SELECT * FROM transactions WHERE user_id = ? ORDER BY date DESC, id DESC').all(user.id).map((r) => ({ ...mapTx(r), labels: lmap[r.id] || [] })),
       statements: q('SELECT * FROM statements WHERE user_id = ? ORDER BY due_date DESC, id DESC').all(user.id).map(mapStmt),
@@ -606,7 +646,10 @@ async function handleApi(req, res, url) {
     return sendJson(res, 201, { ok: true });
   }
   if (p === '/api/reset' && method === 'POST') {
-    q('DELETE FROM cards WHERE user_id = ?').run(user.id); // cascades to transactions and statements
+    tx(() => {
+      q('DELETE FROM cards WHERE user_id = ?').run(user.id); // cascades to transactions and statements
+      q('DELETE FROM limit_groups WHERE user_id = ?').run(user.id);
+    });
     return sendJson(res, 200, { ok: true });
   }
 
@@ -614,8 +657,9 @@ async function handleApi(req, res, url) {
   /* cards */
   if (p === '/api/cards' && method === 'POST') {
     const b = await readBody(req);
-    const id = Number(q('INSERT INTO cards (user_id,name,issuer,last4,credit_limit,close_day,due_day,annual_fee) VALUES (?,?,?,?,?,?,?,?)')
-      .run(user.id, ...cardValues(b)).lastInsertRowid);
+    const group = b.limitGroupId == null ? null : ownLimitGroup(user.id, b.limitGroupId);
+    const id = Number(q('INSERT INTO cards (user_id,name,issuer,last4,credit_limit,close_day,due_day,annual_fee,limit_group_id) VALUES (?,?,?,?,?,?,?,?,?)')
+      .run(user.id, ...cardValues(b), group).lastInsertRowid);
     return sendJson(res, 201, { id });
   }
   if ((m = p.match(/^\/api\/cards\/(\d+)$/))) {
@@ -623,11 +667,49 @@ async function handleApi(req, res, url) {
     if (!q('SELECT 1 FROM cards WHERE id = ? AND user_id = ?').get(id, user.id)) throw new HttpError(404, 'Card not found');
     if (method === 'PUT') {
       const b = await readBody(req);
-      q('UPDATE cards SET name=?, issuer=?, last4=?, credit_limit=?, close_day=?, due_day=?, annual_fee=? WHERE id=? AND user_id=?')
-        .run(...cardValues(b), id, user.id);
+      const v = cardValues(b);
+      tx(() => {
+        q('UPDATE cards SET name=?, issuer=?, last4=?, credit_limit=?, close_day=?, due_day=?, annual_fee=? WHERE id=? AND user_id=?').run(...v, id, user.id);
+        // Without limitGroupId the card stays in its group; null takes it out.
+        if (b.limitGroupId !== undefined) {
+          q('UPDATE cards SET limit_group_id = ? WHERE id = ? AND user_id = ?').run(b.limitGroupId === null ? null : ownLimitGroup(user.id, b.limitGroupId), id, user.id);
+          dropEmptyLimitGroups(user.id);
+        }
+      });
       return sendJson(res, 200, { ok: true });
     }
-    if (method === 'DELETE') { q('DELETE FROM cards WHERE id = ? AND user_id = ?').run(id, user.id); return sendJson(res, 200, { ok: true }); }
+    if (method === 'DELETE') {
+      tx(() => { q('DELETE FROM cards WHERE id = ? AND user_id = ?').run(id, user.id); dropEmptyLimitGroups(user.id); });
+      return sendJson(res, 200, { ok: true });
+    }
+  }
+
+  /* shared limits: cards that use one credit limit together */
+  // Creates the group, or updates group "id". Its cards become exactly cardIds; cards picked from another group move here.
+  const saveLimitGroup = (b, id) => tx(() => {
+    const v = limitGroupValues(b);
+    if (id && !q('SELECT 1 FROM limit_groups WHERE id = ? AND user_id = ?').get(id, user.id)) throw new HttpError(404, 'Shared limit not found');
+    const cards = [...new Set(Array.isArray(b.cardIds) ? b.cardIds : [])];
+    if (cards.length < 2) throw bad('Choose at least two cards');
+    cards.forEach((c) => { if (!Number.isInteger(c)) throw bad('Choose one of your cards'); ownCard(user.id, c); });
+    if (q('SELECT 1 FROM limit_groups WHERE user_id = ? AND name = ? AND id != ?').get(user.id, v[0], id || 0)) throw new HttpError(409, 'A shared limit with that name already exists');
+    if (id) {
+      q('UPDATE limit_groups SET name = ?, credit_limit = ? WHERE id = ?').run(...v, id);
+      q('UPDATE cards SET limit_group_id = NULL WHERE limit_group_id = ?').run(id);
+    } else id = Number(q('INSERT INTO limit_groups (user_id,name,credit_limit) VALUES (?,?,?)').run(user.id, ...v).lastInsertRowid);
+    cards.forEach((c) => q('UPDATE cards SET limit_group_id = ? WHERE id = ?').run(id, c));
+    dropEmptyLimitGroups(user.id);
+    return id;
+  });
+  if (p === '/api/limit-groups' && method === 'POST') return sendJson(res, 201, { id: saveLimitGroup(await readBody(req)) });
+  if ((m = p.match(/^\/api\/limit-groups\/(\d+)$/))) {
+    const id = Number(m[1]);
+    if (method === 'PUT') { saveLimitGroup(await readBody(req), id); return sendJson(res, 200, { ok: true }); }
+    if (method === 'DELETE') {
+      // Its cards stay and go back to their own limit (ON DELETE SET NULL).
+      if (!q('DELETE FROM limit_groups WHERE id = ? AND user_id = ?').run(id, user.id).changes) throw new HttpError(404, 'Shared limit not found');
+      return sendJson(res, 200, { ok: true });
+    }
   }
 
   /* transactions */

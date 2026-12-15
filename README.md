@@ -13,6 +13,7 @@ A self-hosted web app to track credit card bills and transactions in Indonesian 
   - **Labels:** like email labels, up to 3 per transaction. Five come ready (Personal, Work, Family, Reimbursable, Important). Pick them when adding or editing a transaction, or select several rows and use *Add label* / *Remove label*. Create your own (up to 20, 8 colors) in Settings.
   - **PDF export:** tick the rows you want (the header checkbox selects the page, and *Select all N matching* selects everything the current filter shows), then click *Export PDF*. The PDF is A4 landscape, follows your current sort order, shows label chips, and ends with a summary of purchases, fees, refunds, payments and the net change in balance.
 - **Cards:** limit, statement closing day, payment due day, annual fee. Balances are calculated from transactions.
+  - **Shared limits:** when the bank gives several cards one credit limit, use *Share a limit* on the Cards page. Those cards then show the same available credit and utilization, and totals count the limit once. Each card keeps its own balance, and its own limit applies again when it stops sharing.
 - **Billing:** statements with minimum due, status (Upcoming, Due soon, Min paid, Overdue, Paid). "Record payment" also creates a Payment transaction, so balances stay correct.
 - **Settings:** edit categories and labels, change PIN, download a full backup or restore one, export transactions as CSV, reset data.
 - **Hide amounts:** the eye button (or *Settings > Appearance*) masks every amount on screen. The choice is stored in the browser under the `suite-hide` key, shared by every suite app on the same origin and synced across open tabs. Percentages, edit forms, exports and backups are not masked.
@@ -93,7 +94,7 @@ The interface is available in English (default) and Indonesian. The **EN / ID** 
 
 ## Backup and restore
 
-**In the app:** *Settings > Data & backup > Download backup* saves everything (cards, categories, labels, transactions, statements) to one JSON file, `kartukredit-tracker-backup-YYYY-MM-DD.json`. *Restore from backup* replaces all data with the contents of such a file (up to 20 MB), on this or another server. The file is checked completely first; if anything in it is invalid, nothing changes. The PIN is never in the file and stays as it is.
+**In the app:** *Settings > Data & backup > Download backup* saves everything (cards, shared limits, categories, labels, transactions, statements) to one JSON file, `kartukredit-tracker-backup-YYYY-MM-DD.json`. *Restore from backup* replaces all data with the contents of such a file (up to 20 MB), on this or another server. The file is checked completely first; if anything in it is invalid, nothing changes. The PIN is never in the file and stays as it is.
 
 **On the server:** everything is stored in one file, `data/tracker.db` (plus `tracker.db-wal` and `tracker.db-shm` while running).
 
@@ -112,7 +113,7 @@ CSV (Settings) and PDF (Transactions) are one-way exports; they cannot be restor
 
 ### Upgrading
 
-Replace the files and keep your `data` folder; schema changes (for example the label tables) are applied automatically.
+Replace the files and keep your `data` folder; schema changes (for example the label and shared limit tables) are applied automatically. They only add to the database, so going back to the previous release keeps working; it simply ignores shared limits.
 
 Upgrading from username and password sign-in: the app asks once for your old password and a new 6-digit PIN. After that only the PIN works. If the database has more than one account, the oldest one (the first created) becomes the owner. Other accounts can no longer sign in.
 
@@ -122,7 +123,7 @@ Upgrading from username and password sign-in: the app asks once for your old pas
 npm test
 ```
 
-Runs an end-to-end API test (PIN setup and unlock, cards, transactions, labels, PDF export), the in-app backup and restore test, and the database backup/restore tests, all against throwaway databases.
+Runs an end-to-end API test (PIN setup and unlock, cards, transactions, labels, PDF export), the shared limit test, the in-app backup and restore test, and the database backup/restore tests, all against throwaway databases.
 
 [GitHub Actions](.github/workflows/ci.yml) runs on every push and pull request to `main`: a syntax check of every JavaScript file (`node --check`), the tests on the Node.js version in [`.nvmrc`](.nvmrc), and a Docker build for `linux/amd64` and `linux/arm64` (not pushed). [Dependabot](.github/dependabot.yml) proposes weekly npm, Docker and GitHub Actions updates.
 
@@ -133,7 +134,7 @@ Runs an end-to-end API test (PIN setup and unlock, cards, transactions, labels, 
 - `backup.js`, `restore.js` - automatic backups and the restore command
 - `pdf.js` - small built-in PDF writer used for the transaction export (no dependencies)
 - `public/` - the web app (HTML, CSS, JavaScript, fonts, favicon and icons); `public/strings.js` holds the English and Indonesian texts
-- `test/` - API, in-app backup and restore, and database backup tests
+- `test/` - API, shared limit, in-app backup and restore, and database backup tests
 
 ### Changes in 1.4
 

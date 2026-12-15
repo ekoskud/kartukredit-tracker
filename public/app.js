@@ -56,6 +56,7 @@
     lock: '<rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/>',
     check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
     alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/>',
+    link: '<path d="M9.5 14.5l5-5"/><path d="M11 6.5l1.5-1.5a4.2 4.2 0 0 1 6 6L17 12.5"/><path d="M13 17.5L11.5 19a4.2 4.2 0 0 1-6-6L7 11.5"/>',
     spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="2.5"/>',
     hub: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>'
   };
@@ -135,7 +136,7 @@
     return fetch(apiUrl(path), opts).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
         if (r.status === 401 && path !== '/api/auth/login' && path !== '/api/auth/setup') { signedOut(); }
-        if (!r.ok) throw new Error(j.error ? I18N.srv(j.error) : t('common.requestFailed'));
+        if (!r.ok) { var err = new Error(j.error ? I18N.srv(j.error) : t('common.requestFailed')); err.status = r.status; throw err; }
         return j;
       });
     });
@@ -159,13 +160,14 @@
     state = null; sel.clear(); filt = freshFilt(); confirmDel = null; pendingImport = null;
     closeSheet(true); render();
   }
-  function reload() {
+  // keepSheet: refresh the page behind an open sheet without losing what was typed in it.
+  function reload(keepSheet) {
     return api('GET', '/api/data').then(function (d) {
       state = d;
       var have = new Set(d.transactions.map(function (t) { return t.id; }));
       sel.forEach(function (id) { if (!have.has(id)) sel.delete(id); });
       filt.labels = filt.labels.filter(function (x) { return x === 'none' || d.labels.some(function (l) { return l.id === x; }); });
-      render();
+      if (keepSheet === true) renderBehindSheet(); else render();
     });
   }
   // After adding/editing a transaction, make sure it is actually visible in the Transactions list:
@@ -192,6 +194,16 @@
     state.transactions.forEach(function (t) { if (t.cardId !== id) return; if (t.type === 'Purchase' || t.type === 'Fee/Interest') b += t.amount; else b -= t.amount; });
     return b;
   }
+  function groupOf(id) { return state.limitGroups.find(function (g) { return g.id === id; }); }
+  function groupCards(g) { return state.cards.filter(function (c) { return c.limitGroupId === g.id; }); }
+  // Limit, used, available and utilization of a set of cards that share one limit (or of a single card).
+  function creditOf(limit, cards) {
+    var used = cards.reduce(function (n, c) { return n + balance(c.id); }, 0);
+    return { limit: limit, used: used, avail: limit - used, util: limit ? used / limit : 0 };
+  }
+  function groupCredit(g) { return creditOf(g.limit, groupCards(g)); }
+  // A card with a shared limit has the numbers of its whole group; only its balance stays its own.
+  function cardCredit(c) { var g = groupOf(c.limitGroupId); return g ? groupCredit(g) : creditOf(c.limit || 0, [c]); }
   function billInfo(b) {
     var rem = Math.max(b.stmtBal - b.paid, 0), d = daysUntil(b.dueDate), s, c;
     if (rem <= 0) { s = 'Paid'; c = 'ok'; }
@@ -202,12 +214,15 @@
     return { rem: rem, days: d, status: s, cls: c };
   }
   function totals() {
-    var limit = 0, bal = 0; state.cards.forEach(function (c) { limit += c.limit || 0; bal += balance(c.id); });
+    // A shared limit counts once, however many cards use it.
+    var limit = state.limitGroups.reduce(function (n, g) { return n + g.limit; }, 0);
+    state.cards.forEach(function (c) { if (!groupOf(c.limitGroupId)) limit += c.limit || 0; });
+    var all = creditOf(limit, state.cards);
     var ym = todayISO().slice(0, 7), spent = 0;
     state.transactions.forEach(function (t) { if (t.type === 'Purchase' && t.date.slice(0, 7) === ym) spent += t.amount; });
     var owed = 0, soon = 0, over = 0;
     state.statements.forEach(function (b) { var i = billInfo(b); owed += i.rem; if (i.status === 'Due soon') soon++; if (i.cls === 'bad' && i.rem > 0) over++; });
-    return { limit: limit, bal: bal, avail: limit - bal, util: limit ? bal / limit : 0, spent: spent, owed: owed, soon: soon, over: over };
+    return { limit: limit, bal: all.used, avail: all.avail, util: all.util, spent: spent, owed: owed, soon: soon, over: over };
   }
   function utilCls(u) { return u >= 0.7 ? 'bad' : u >= 0.3 ? 'warn' : 'ok'; }
   function barW(u) { return Math.min(Math.max(u, 0) * 100, 100).toFixed(2); }
@@ -263,10 +278,12 @@
       '<span class="pgnum">' + p.page + ' / ' + info.pages + '</span>' +
       btn('pgnext', '›', last, t('pager.next')) + btn('pgend', '»', last, t('pager.last')) + '</div></nav>';
   }
-  function rowActs(key, id, editAct, delAct, lead) {
+  // delKeys: text keys for the delete button and its confirmation, when it is not a plain delete.
+  function rowActs(key, id, editAct, delAct, lead, delKeys) {
+    delKeys = delKeys || ['common.delete', 'common.confirmDelete'];
     var b = '<div class="actbox">';
-    if (confirmDel === key) return b + '<button class="btn ghost small" data-act="cancelconfirm">' + t('common.cancel') + '</button><button class="btn danger small" data-act="' + delAct + '" data-id="' + id + '">' + t('common.confirmDelete') + '</button></div>';
-    return b + (lead || '') + (editAct ? '<button class="btn ghost small" data-act="' + editAct + '" data-id="' + id + '">' + t('common.edit') + '</button>' : '') + '<button class="btn ghost small warnlink" data-act="' + delAct + '" data-id="' + id + '">' + t('common.delete') + '</button></div>';
+    if (confirmDel === key) return b + '<button class="btn ghost small" data-act="cancelconfirm">' + t('common.cancel') + '</button><button class="btn danger small" data-act="' + delAct + '" data-id="' + id + '">' + t(delKeys[1]) + '</button></div>';
+    return b + (lead || '') + (editAct ? '<button class="btn ghost small" data-act="' + editAct + '" data-id="' + id + '">' + t('common.edit') + '</button>' : '') + '<button class="btn ghost small warnlink" data-act="' + delAct + '" data-id="' + id + '">' + t(delKeys[0]) + '</button></div>';
   }
   function tile(l, v, note, cls) { return '<div class="stat"><div class="l">' + l + '</div><div class="v num ' + (cls || '') + '">' + v + '</div>' + (note ? '<div class="note">' + note + '</div>' : '') + '</div>'; }
   function opts(arr, selVal, idKey) { return arr.map(function (x) { var v = idKey ? x.id : x, l = idKey ? x.name : x; return '<option value="' + esc(v) + '"' + (String(v) === String(selVal) ? ' selected' : '') + '>' + esc(l) + '</option>'; }).join(''); }
@@ -279,14 +296,19 @@
   // A credit-card shaped visual. Finish is picked from the card id so it stays stable.
   var FINISHES = ['obsidian', 'champagne', 'sapphire', 'emerald', 'bordeaux', 'graphite'];
   function finishOf(c) { return FINISHES[(((c.id - 1) % FINISHES.length) + FINISHES.length) % FINISHES.length]; }
+  // Small "Shared · <name>" marker for cards with a shared limit.
+  function sharedTag(c) {
+    var g = groupOf(c.limitGroupId);
+    return g ? '<span class="shared-tag" title="' + te('limit.sharedTitle', { name: g.name }) + '">' + icon('link') + '<span>' + te('limit.shared', { name: g.name }) + '</span></span>' : '';
+  }
   function cardVisual(c, compact) {
-    var bl = balance(c.id), u = c.limit ? bl / c.limit : 0;
+    var bl = balance(c.id), cr = cardCredit(c), u = cr.util;
     return '<article class="ccard f-' + finishOf(c) + (compact ? ' compact' : '') + '">' +
       '<div class="cc-top"><span class="cc-issuer">' + esc(c.issuer || t('card.creditCard')) + '</span><span class="cc-util num">' + pct(u) + '</span></div>' +
-      '<span class="cc-chip" aria-hidden="true"></span>' +
+      '<div class="cc-mid"><span class="cc-chip" aria-hidden="true"></span>' + sharedTag(c) + '</div>' +
       '<div class="cc-num" aria-label="' + te('card.endingIn', { last4: c.last4 || t('card.unknown') }) + '">•••• •••• •••• ' + esc(c.last4 || '····') + '</div>' +
       '<div class="cc-bottom"><div><span class="cc-k">' + esc(c.name) + '</span><span class="cc-v num">' + rp(bl) + '</span></div>' +
-      '<div class="cc-right"><span class="cc-k">' + t('card.available') + '</span><span class="cc-v small num">' + rp((c.limit || 0) - bl) + '</span></div></div>' +
+      '<div class="cc-right"><span class="cc-k">' + t('card.available') + '</span><span class="cc-v small num">' + rp(cr.avail) + '</span></div></div>' +
       '<div class="cc-bar" role="img" aria-label="' + t('card.utilAria', { pct: pct(u) }) + '"><i class="' + utilCls(u) + '" style="width:' + barW(u) + '%"></i></div>' +
       '</article>';
   }
@@ -574,15 +596,32 @@
   function vCards() {
     var h = emptyBanner();
     if (state.cards.length) h += '<div class="cardgrid">' + state.cards.map(function (c) { return cardVisual(c, true); }).join('') + '</div>';
+    h += groupsHtml();
     h += '<section class="panel"><div class="scroll"><table><thead><tr><th scope="col">' + t('col.card') + '</th><th scope="col">' + t('col.last4') + '</th><th scope="col" class="num">' + t('col.limit') + '</th><th scope="col">' + t('col.closesDue') + '</th><th scope="col" class="num">' + t('col.fee') + '</th><th scope="col" class="num">' + t('col.bal') + '</th><th scope="col" class="num">' + t('col.util') + '</th><th scope="col"><span class="sr">' + t('common.actions') + '</span></th></tr></thead><tbody>';
     if (!state.cards.length) h += '<tr><td colspan="8" class="empty">' + t('cards.none') + '</td></tr>';
     state.cards.forEach(function (c) {
-      var bl = balance(c.id), u = c.limit ? bl / c.limit : 0, n = state.transactions.filter(function (tx) { return tx.cardId === c.id; }).length;
-      h += '<tr><td><span class="strong">' + esc(c.name) + '</span><div class="muted small">' + esc(c.issuer) + '</div>' + (confirmDel === 'card' + c.id ? '<div class="warntext">' + t('cards.alsoDeletes', { count: n }) + '</div>' : '') + '</td><td class="mono">' + esc(c.last4 || '—') + '</td><td class="num">' + rp(c.limit) + '</td><td class="nowrap">' + te('cards.day', { day: String(c.closeDay || '—') }) + ' / ' + te('cards.day', { day: String(c.dueDay || '—') }) + '</td><td class="num muted">' + rp(c.fee) + '</td><td class="num strong">' + rp(bl) + '</td>' +
+      var bl = balance(c.id), cr = cardCredit(c), u = cr.util, n = state.transactions.filter(function (tx) { return tx.cardId === c.id; }).length;
+      h += '<tr><td><span class="strong">' + esc(c.name) + '</span><div class="muted small">' + esc(c.issuer) + '</div>' + (confirmDel === 'card' + c.id ? '<div class="warntext">' + t('cards.alsoDeletes', { count: n }) + '</div>' : '') + '</td><td class="mono">' + esc(c.last4 || '—') + '</td><td class="num">' + rp(cr.limit) + sharedTag(c) + '</td><td class="nowrap">' + te('cards.day', { day: String(c.closeDay || '—') }) + ' / ' + te('cards.day', { day: String(c.dueDay || '—') }) + '</td><td class="num muted">' + rp(c.fee) + '</td><td class="num strong">' + rp(bl) + '</td>' +
         '<td class="num"><span class="pill ' + utilCls(u) + '">' + pct(u) + '</span></td>' +
         '<td class="acts">' + rowActs('card' + c.id, c.id, 'editcard', 'delcard') + '</td></tr>';
     });
     return h + '</tbody></table></div></section>';
+  }
+
+  function groupsHtml() {
+    if (!state.limitGroups.length) return '';
+    return '<section class="panel padded groups"><div class="block-head"><h2>' + t('limit.title') + '</h2></div>' + state.limitGroups.map(function (g) {
+      var cards = groupCards(g), cr = groupCredit(g), key = 'grp' + g.id, warn = '';
+      if (confirmDel === key) {
+        var unset = cards.filter(function (c) { return !c.limit; }).map(function (c) { return c.name; });
+        warn = t('limit.stopWarn') + (unset.length ? ' ' + te('limit.stopUnset', { names: unset.join(', ') }) : '');
+      }
+      return '<div class="grouprow"><div class="gr-main"><h3>' + esc(g.name) + '</h3><p class="muted small">' + esc(cards.map(function (c) { return c.name; }).join(' · ')) + '</p></div>' +
+        '<div class="gr-amts"><p>' + t('limit.usedOf', { used: '<span class="num strong">' + rp(cr.used) + '</span>', limit: '<span class="num">' + rp(cr.limit) + '</span>' }) + '</p>' +
+        '<p class="muted small">' + t('card.available') + ' <span class="num gr-avail">' + rp(cr.avail) + '</span></p></div>' +
+        '<div class="gr-util"><div class="bar" role="img" aria-label="' + t('card.utilAria', { pct: pct(cr.util) }) + '"><i class="' + utilCls(cr.util) + '" style="width:' + barW(cr.util) + '%"></i></div><span class="pill ' + utilCls(cr.util) + '">' + pct(cr.util) + '</span></div>' +
+        '<div class="gr-foot">' + (warn ? '<p class="warntext">' + warn + '</p>' : '') + rowActs(key, g.id, 'editgroup', 'delgroup', '', ['limit.stop', 'limit.stopConfirm']) + '</div></div>';
+    }).join('') + '</section>';
   }
 
   function vBilling() {
@@ -779,12 +818,104 @@
       '<div class="full"><label for="c-name">' + t('sheet.cardName') + '</label><input id="c-name" type="text" required maxlength="120" placeholder="' + t('sheet.cardNamePh') + '" value="' + esc(d.name) + '"></div>' +
       '<div><label for="c-issuer">' + t('sheet.issuer') + '</label><input id="c-issuer" type="text" maxlength="120" placeholder="' + t('sheet.issuerPh') + '" value="' + esc(d.issuer) + '"></div>' +
       '<div><label for="c-last4">' + t('sheet.last4') + '</label><input id="c-last4" type="text" maxlength="4" inputmode="numeric" pattern="[0-9]{4}" placeholder="1234" value="' + esc(d.last4) + '"></div>' +
-      '<div class="full"><label for="c-limit">' + t('sheet.limit') + '</label><input id="c-limit" type="number" min="0" required placeholder="50000000" value="' + esc(d.limit) + '"></div>' +
+      '<div class="full" id="c-group-box"></div>' +
+      '<div class="full" id="c-limit-box"><label for="c-limit">' + t('sheet.limit') + '</label><input id="c-limit" type="number" min="0" required placeholder="50000000" value="' + esc(d.limitGroupId != null && !d.limit ? '' : d.limit) + '"></div>' +
       '<div><label for="c-close">' + t('sheet.closeDay') + '</label><input id="c-close" type="number" min="1" max="31" placeholder="1–31" value="' + esc(d.closeDay == null ? '' : d.closeDay) + '"></div>' +
       '<div><label for="c-due">' + t('sheet.dueDay') + '</label><input id="c-due" type="number" min="1" max="31" placeholder="1–31" value="' + esc(d.dueDay == null ? '' : d.dueDay) + '"></div>' +
       '<div class="full"><label for="c-fee">' + t('sheet.fee') + '</label><input id="c-fee" type="number" min="0" placeholder="0" value="' + esc(d.fee) + '"></div>' +
       '</div>' + sheetActions(t(e ? 'common.saveChanges' : 'act.addCard'), e ? e.id : null) + '</form>';
     showSheet(t(e ? 'sheet.editCard' : 'sheet.newCard'), html, '#c-name', fromEl);
+    fillLimitChoice(d.limitGroupId, d.limitGroupId);
+  }
+  // "Limit" choice in the card sheet: own limit or one of the shared limits. was: the card's group now, picked: the choice.
+  function fillLimitChoice(was, picked) {
+    var box = $('#c-group-box'); if (!box) return;
+    box.innerHTML = state.limitGroups.length ? '<label for="c-group">' + t('col.limit') + '</label><select id="c-group" data-was="' + (groupOf(was) ? was : '') + '" aria-describedby="c-group-hint"><option value="">' + t('limit.own') + '</option>' +
+      state.limitGroups.map(function (g) { return '<option value="' + g.id + '"' + (g.id === picked ? ' selected' : '') + '>' + te('limit.shared', { name: g.name }) + '</option>'; }).join('') + '</select><p class="hint" id="c-group-hint"></p>' : '';
+    box.hidden = !state.limitGroups.length;
+    syncLimitChoice();
+  }
+  function syncLimitChoice() {
+    var s = $('#c-group'), g = s && s.value ? groupOf(Number(s.value)) : null, own = $('#c-limit');
+    // Disabled while hidden: the value is kept, but it is neither required nor validated.
+    $('#c-limit-box').hidden = own.disabled = !!g;
+    if (!s) return;
+    var id = Number($('#cardform [type="submit"]').dataset.editid), others = g ? groupCards(g).filter(function (c) { return c.id !== id; }).map(function (c) { return c.name; }) : [];
+    $('#c-group-hint').textContent = others.length ? t('limit.sharedWith', { names: others.join(', ') }) : '';
+  }
+
+  /* ---------- shared limits ---------- */
+  // The cards most likely to share a limit: the first issuer with two or more ungrouped cards, or the only two cards.
+  function likelyGroup() {
+    var free = state.cards.filter(function (c) { return !groupOf(c.limitGroupId); }), by = {}, hit = null;
+    free.forEach(function (c) {
+      var k = c.issuer.trim().toLowerCase(); if (!k) return;
+      k = 'i:' + k; (by[k] = by[k] || []).push(c);
+      if (!hit && by[k].length > 1) hit = by[k];
+    });
+    return (hit || (state.cards.length === 2 && free.length === 2 ? free : [])).map(function (c) { return c.id; });
+  }
+  // The issuer when all picked cards have the same one and no other group uses that name.
+  function suggestedName(ids) {
+    var names = ids.map(function (id) { return cardOf(id).issuer.trim(); }), n = names[0] || '';
+    if (!names.every(function (x) { return x.toLowerCase() === n.toLowerCase(); })) return '';
+    n = n.slice(0, 40).trim();
+    return state.limitGroups.some(function (g) { return g.name.toLowerCase() === n.toLowerCase(); }) ? '' : n;
+  }
+  function pickedCards() { return Array.prototype.map.call(document.querySelectorAll('#g-cards input:checked'), function (x) { return Number(x.value); }); }
+  function groupCardsHtml(gid, picked) {
+    return state.cards.map(function (c) {
+      var g = groupOf(c.limitGroupId), info = [c.issuer, c.last4 ? '•••• ' + c.last4 : ''].filter(Boolean).map(esc).join(' · ');
+      return '<label class="gc-opt"><input type="checkbox" value="' + c.id + '"' + (picked.indexOf(c.id) >= 0 ? ' checked' : '') + '><span class="gc-t"><span class="gc-n">' + esc(c.name) + '</span>' +
+        (info ? '<span class="muted small">' + info + '</span>' : '') + '</span>' + (g && g.id !== gid ? '<span class="gc-in">' + te('limit.nowIn', { name: g.name }) + '</span>' : '') + '</label>';
+    }).join('');
+  }
+  function openGroupSheet(id, fromEl) {
+    var g = id ? groupOf(id) : null, picked = g ? groupCards(g).map(function (c) { return c.id; }) : likelyGroup(), name = g ? g.name : suggestedName(picked);
+    var err = function (x) { return '<p class="field-err" id="' + x + '-err" role="alert"></p>'; };
+    var html = '<form id="groupform" novalidate' + (g ? ' data-id="' + g.id + '"' : '') + '><p class="hint gc-intro">' + t('limit.explain') + '</p><div class="fields">' +
+      '<div class="full"><label for="g-name">' + t('limit.name') + '</label><input id="g-name" type="text" required maxlength="40" autocomplete="off" placeholder="' + t('sheet.issuerPh') + '" aria-describedby="g-name-err" value="' + esc(name) + '"' + (g ? '' : ' data-auto') + '>' + err('g-name') + '</div>' +
+      '<div class="full"><label for="g-limit">' + t('limit.total') + '</label><input id="g-limit" type="number" min="1" step="1" inputmode="numeric" required placeholder="50000000" aria-describedby="g-limit-err" value="' + (g ? g.limit : '') + '">' + err('g-limit') + '</div>' +
+      '<fieldset class="full gc" aria-describedby="g-cards-err"><legend>' + t('nav.cards') + '</legend><div id="g-cards">' + groupCardsHtml(id, picked) + '</div>' + err('g-cards') + '</fieldset>' +
+      '</div>' + err('g-form') + sheetActions(t(g ? 'common.saveChanges' : 'limit.share')) + '</form>';
+    showSheet(t(g ? 'limit.edit' : 'limit.share'), html, name && !g ? '#g-limit' : '#g-name', fromEl);
+  }
+  function groupErr(field, msg) {
+    var p = $('#g-' + field + '-err'), inp = $(field === 'cards' ? '#g-cards input' : '#g-' + field);
+    if (p) p.textContent = msg;
+    if (inp && field !== 'cards') inp.setAttribute('aria-invalid', String(!!msg));
+    if (inp && msg) inp.focus();
+  }
+  function saveGroup(f) {
+    if (busy) return;
+    var id = Number(f.dataset.id) || null, name = val('#g-name').trim(), limit = Number(val('#g-limit')), cards = pickedCards(), btn = f.querySelector('[type="submit"]'), saved = false;
+    ['name', 'limit', 'cards', 'form'].forEach(function (x) { groupErr(x, ''); });
+    // Last one first, so focus ends on the first field with a problem.
+    if (cards.length < 2) groupErr('cards', t('limit.errCards'));
+    if (!(limit > 0 && limit <= 1e13 && limit % 1 === 0)) groupErr('limit', t('limit.errLimit'));
+    if (!name) groupErr('name', t('limit.errName'));
+    if (f.querySelector('.field-err:not(:empty)')) return;
+    busy = true; btn.disabled = true;
+    api(id ? 'PUT' : 'POST', '/api/limit-groups' + (id ? '/' + id : ''), { name: name, limit: limit, cardIds: cards }).then(function (r) {
+      saved = true; closeSheet(true); toast(t(id ? 'toast.limitUpdated' : 'toast.limitShared'), true);
+      return reload().then(function () { var b = $('[data-act="editgroup"][data-id="' + (id || r.id) + '"]'); if (b) b.focus(); });
+    }).catch(function (e) {
+      if (saved || !f.isConnected) { toast(e.message); return; }
+      if (e.status === 409) { groupErr('name', e.message); return; }
+      groupErr('form', e.message);
+      // A card or the group may be gone (deleted in another tab): refresh the choices and keep what was typed.
+      if (e.status === 400 || e.status === 404) return reload(true).then(function () {
+        if (id && !groupOf(id)) {
+          id = null; f.removeAttribute('data-id');
+          $('#sheet-title').textContent = btn.textContent = t('limit.share');
+          groupErr('form', t('limit.errGone'));
+        } else if (!cards.every(cardOf)) groupErr('form', t('limit.errCardGone'));
+        $('#g-cards').innerHTML = groupCardsHtml(id, cards);
+      }).catch(function () {});
+    }).then(function () {
+      busy = false; btn.disabled = false;
+      if (btn.isConnected && document.activeElement === document.body) btn.focus();
+    });
   }
 
   function openBillSheet(fromEl) {
@@ -826,7 +957,7 @@
       if (state.cards.length) action = '<button class="btn ghost" type="button" data-act="newbill">' + t('act.addStatement') + '</button><button class="btn primary" type="button" data-act="newtx">' + icon('plus') + t('act.addTransaction') + '</button>';
     }
     else if (tab === 'transactions') { sub = t('count.transactions', { count: state.transactions.length }); if (state.cards.length) action = '<button class="btn primary" type="button" data-act="newtx">' + icon('plus') + t('act.addTransaction') + '</button>'; }
-    else if (tab === 'cards') { sub = t('count.cards', { count: state.cards.length }) + ' · ' + t('head.totalLimit', { amount: rp(tt.limit) }); action = '<button class="btn primary" type="button" data-act="newcard">' + icon('plus') + t('act.addCard') + '</button>'; }
+    else if (tab === 'cards') { sub = t('count.cards', { count: state.cards.length }) + ' · ' + t('head.totalLimit', { amount: rp(tt.limit) }); action = (state.cards.length > 1 ? '<button class="btn ghost" type="button" data-act="newgroup">' + icon('link') + t('limit.share') + '</button>' : '') + '<button class="btn primary" type="button" data-act="newcard">' + icon('plus') + t('act.addCard') + '</button>'; }
     else if (tab === 'billing') { sub = t('count.statements', { count: state.statements.length }) + ' · ' + t('head.stillOwed', { amount: rp(tt.owed) }); if (state.cards.length) action = '<button class="btn primary" type="button" data-act="newbill">' + icon('plus') + t('act.addStatement') + '</button>'; }
     else sub = t('head.settingsSub');
     return '<header class="pagehead"><div><p class="sub">' + sub + '</p><h1>' + t('nav.' + tab) + '</h1></div>' + (action ? '<div class="head-actions">' + action + '</div>' : '') + '</header>';
@@ -838,6 +969,16 @@
     if (state.user.needsPin) { root.innerHTML = vSetPin(); focusFirst('#pin-cur'); return; }
     root.innerHTML = shellHtml();
     if (tab === 'transactions') { var cb = $('#selpage'); if (cb) cb.indeterminate = txPart().some; }
+  }
+  // Re-render the page but keep the open sheet (its DOM, typing and focus) and the way back to the button that opened it.
+  function renderBehindSheet() {
+    var layer = $('#layer'), f = document.activeElement, from = opener && opener.dataset;
+    render();
+    if (!layer || !layer.firstChild || !$('#layer')) return;
+    Array.prototype.forEach.call(layer.querySelectorAll('.scrim, .sheet'), function (x) { x.style.animation = 'none'; });
+    $('#layer').replaceWith(layer);
+    if (layer.contains(f)) f.focus();
+    if (from && from.act) opener = $('.content [data-act="' + from.act + '"]' + (from.id ? '[data-id="' + from.id + '"]' : ''));
   }
   function shellHtml() {
     var openCount = state.statements.filter(function (b) { return billInfo(b).rem > 0; }).length;
@@ -892,7 +1033,21 @@
     } else if (f.id === 'cardform') {
       var cb = { name: val('#c-name'), issuer: val('#c-issuer'), last4: val('#c-last4'), limit: numv('#c-limit'), closeDay: val('#c-close'), dueDay: val('#c-due'), fee: numv('#c-fee') };
       var cbtn = f.querySelector('[type="submit"]'), cid = cbtn && cbtn.dataset.editid ? Number(cbtn.dataset.editid) : null;
-      act(function () { return api(cid ? 'PUT' : 'POST', '/api/cards' + (cid ? '/' + cid : ''), cb).then(function () { closeSheet(); return reload(); }); }, t(cid ? 'toast.cardUpdated' : 'toast.cardAdded'));
+      var gs = $('#c-group'), now = cid && cardOf(cid);
+      if (gs && gs.value) cb.limit = now ? now.limit : 0; // the own-limit input is hidden: keep the stored value
+      // Sent only when changed, so a group set in another tab meanwhile is kept.
+      if (gs && gs.value !== gs.dataset.was) cb.limitGroupId = gs.value ? Number(gs.value) : null;
+      act(function () {
+        return api(cid ? 'PUT' : 'POST', '/api/cards' + (cid ? '/' + cid : ''), cb).catch(function (e) {
+          if (e.status !== 400 && e.status !== 404) throw e;
+          // The chosen shared limit may be gone: refresh the choices and keep what was typed.
+          return reload(true).then(function () {
+            var c = cid && cardOf(cid); if (f.isConnected) fillLimitChoice(c ? c.limitGroupId : null, gs && gs.value ? Number(gs.value) : null);
+          }).catch(function () {}).then(function () { throw e; });
+        }).then(function () { closeSheet(); return reload(); });
+      }, t(cid ? 'toast.cardUpdated' : 'toast.cardAdded'));
+    } else if (f.id === 'groupform') {
+      saveGroup(f);
     } else if (f.id === 'billform') {
       var bb = { cardId: Number(val('#b-card')), stmtDate: val('#b-stmt'), dueDate: val('#b-due'), stmtBal: numv('#b-bal'), minDue: numv('#b-min') };
       if (bb.dueDate < bb.stmtDate) { toast(t('sheet.dueBeforeStmt')); return; }
@@ -925,6 +1080,11 @@
   });
 
   document.addEventListener('input', function (ev) { if (ev.target.id === 'f-q') { filt.q = ev.target.value; pg.tx.page = 1; applyPage('tx'); } });
+  document.addEventListener('input', function (ev) {
+    var i = ev.target;
+    if (i.id === 'g-name') i.removeAttribute('data-auto'); // typed by the user: stop suggesting
+    if ((i.id === 'g-name' || i.id === 'g-limit') && i.hasAttribute('aria-invalid')) { i.removeAttribute('aria-invalid'); $('#' + i.id + '-err').textContent = ''; }
+  });
   // Unlock as soon as six digits are typed, matching the companion app.
   document.addEventListener('input', function (ev) {
     var t = ev.target;
@@ -933,6 +1093,12 @@
   document.addEventListener('change', function (ev) {
     var t = ev.target;
     if (t.id === 'restore-file') pickBackup(t.files && t.files[0]);
+    else if (t.id === 'c-group') syncLimitChoice();
+    else if (t.closest('#g-cards')) {
+      var ids = pickedCards(), gn = $('#g-name');
+      if (ids.length > 1) groupErr('cards', '');
+      if (gn.hasAttribute('data-auto')) gn.value = ids.length ? suggestedName(ids) : '';
+    }
     else if (t.id === 'f-card') { filt.card = t.value; pg.tx.page = 1; applyPage('tx'); }
     else if (t.id === 'f-pay') { filt.pay = t.value; pg.tx.page = 1; applyPage('tx'); }
     else if (t.dataset && t.dataset.flbl) {
@@ -979,7 +1145,7 @@
     if (a === 'lfdone') { lfOpen(false, true); return; }
     if (a === 'lfclear') { filt.labels = []; filt.match = 'any'; lfSync(); return; }
     if (a === 'lfmatch') { filt.match = el.dataset.m; lfSync(); return; }
-    if (['deltx', 'delcard', 'delbill', 'dellbl', 'reset', 'resetgo', 'privacy'].indexOf(a) < 0 && confirmDel) confirmDel = null;
+    if (['deltx', 'delcard', 'delbill', 'dellbl', 'reset', 'resetgo', 'privacy', 'delgroup'].indexOf(a) < 0 && confirmDel) { var wasDel = confirmDel; confirmDel = null; }
     if (a === 'closesheet') closeSheet();
     else if (a === 'theme') { SuiteTheme.cycle(); var tb = $('[data-act="theme"]'); if (tb) tb.focus(); }
     else if (a === 'privacy') SuitePrivacy.toggle();
@@ -1013,7 +1179,20 @@
     else if (a === 'importgo') runImport();
     else if (a === 'importcancel') cancelImport();
     else if (a === 'dellbl') twoStep('lbl' + id, function () { return api('DELETE', '/api/labels/' + id).then(reload); }, t('toast.labelDeleted'));
-    else if (a === 'cancelconfirm') { render(); }
+    else if (a === 'cancelconfirm') {
+      render();
+      var gb = wasDel && wasDel.indexOf('grp') === 0 && $('[data-act="delgroup"][data-id="' + wasDel.slice(3) + '"]'); if (gb) gb.focus();
+    }
+    else if (a === 'newgroup') openGroupSheet(null, el);
+    else if (a === 'editgroup') openGroupSheet(id, el);
+    else if (a === 'delgroup') {
+      twoStep('grp' + id, function () {
+        // Already gone (removed in another tab) is fine: the result is the same.
+        return api('DELETE', '/api/limit-groups/' + id).catch(function (e) { if (e.status !== 404) throw e; }).then(reload)
+          .then(function () { var nb = $('[data-act="newgroup"]'); if (nb) nb.focus(); });
+      }, t('toast.limitStopped'));
+      var db = $('.groups .btn.danger[data-id="' + id + '"]'); if (confirmDel && db) db.focus();
+    }
     else if (a === 'logout') { act(function () { return api('POST', '/api/auth/logout').then(function () { authStatus = 'pin'; signedOut(); }); }); }
     else if (a === 'demo') act(function () { return api('POST', '/api/demo').then(reload); }, t('toast.sampleLoaded'));
     else if (a === 'deltx') twoStep('tx' + id, function () { return api('DELETE', '/api/transactions/' + id).then(reload); }, t('toast.txDeleted'));

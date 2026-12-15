@@ -39,6 +39,53 @@
 .art-card.a1 { background: linear-gradient(150deg, #3A55E8, #1A2A8F); }
 .art-card.a2 { background: linear-gradient(150deg, #1E2220, #0B0D0C); }
 
+/* Shared limits: marker on cards and in the table, list on the Cards page, card picker in the sheet */
+.cc-mid { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
+.cc-chip { flex: none; }
+.shared-tag { display: inline-flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; font-size: 11.5px; font-weight: 500; line-height: 1.4; }
+.shared-tag > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shared-tag .ico { width: 13px; height: 13px; }
+.ccard .shared-tag { padding: 2px 9px 2px 7px; border-radius: 99px; background: color-mix(in srgb, var(--cink) 12%, transparent); }
+/* Wraps in the table, so a long name does not push the actions out of view. */
+td .shared-tag { display: flex; justify-content: flex-end; max-width: 180px; margin-left: auto; color: var(--ds-muted); }
+td .shared-tag > span { white-space: normal; overflow-wrap: anywhere; }
+.grouprow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px 24px; padding: 16px 0; border-top: 1px solid var(--ds-line); }
+.block-head + .grouprow { border-top: 0; padding-top: 6px; }
+.grouprow:last-child { padding-bottom: 0; }
+.grouprow h3 { font-size: 15px; font-weight: 600; letter-spacing: -0.015em; }
+.grouprow h3, .grouprow p { overflow-wrap: anywhere; }
+.gr-amts { text-align: right; }
+.gr-avail { color: var(--ds-ink); font-weight: 560; }
+.gr-util, .gr-foot { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; }
+.gr-util .bar { flex: 1; }
+.gr-util .bar i.warn { background: var(--ds-warn); }
+.gr-util .bar i.bad { background: var(--ds-bad); }
+.gr-foot { justify-content: flex-end; flex-wrap: wrap; }
+.gr-foot .warntext { flex: 1 1 220px; margin: 0; }
+@media (max-width: 640px) {
+  .grouprow { grid-template-columns: minmax(0, 1fr); }
+  .gr-amts { text-align: left; }
+  .gr-foot .actbox { flex: 1; }
+  .gr-foot .actbox .btn { flex: 1; }
+}
+.gc-intro { margin-bottom: 16px; }
+.gc { min-width: 0; margin: 0; padding: 0; border: 0; }
+.gc legend { padding: 0; margin-bottom: 6px; font-size: 12.5px; font-weight: 520; color: var(--ds-ink-2); }
+#g-cards { border: 1px solid var(--ds-line-2); border-radius: var(--ds-radius-sm); overflow: hidden; }
+.gc-opt { display: flex; align-items: center; gap: 12px; min-height: 48px; margin: 0; padding: 8px 12px; cursor: pointer; }
+.gc-opt + .gc-opt { border-top: 1px solid var(--ds-line); }
+.gc-opt:hover { background: var(--ds-surface-2); }
+.gc-opt input { flex: none; }
+.gc-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.gc-n { font-size: 13.5px; color: var(--ds-ink); }
+.gc-n, .gc-in { overflow-wrap: anywhere; }
+.gc-in { max-width: 45%; text-align: right; font-size: 12px; color: var(--ds-muted); }
+.field-err { margin-top: 6px; font-size: 12.5px; font-weight: 500; color: var(--ds-bad); }
+.field-err:empty, #c-group-hint:empty { display: none; }
+#g-form-err { margin-top: 16px; }
+#c-group-hint { margin-top: 6px; }
+input[aria-invalid="true"] { border-color: var(--ds-bad); }
+
 /* Phones: five tool buttons (hub, theme, language, privacy, lock) leave little room, so the top bar shortens the brand step by step. */
 .brand-name b { font-weight: inherit; }
 @media (max-width: 479px) { .side .brand-name span { display: none; } }
