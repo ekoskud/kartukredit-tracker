@@ -269,6 +269,65 @@ const used = async (card) => { const d = await data(); return balance(d, card) +
   await ok('POST', '/api/reset');
   assert.equal(raw.prepare('SELECT COUNT(*) AS n FROM installments').get().n, 1);
 
+  // paid or not: the credits of a card settle its charges oldest first (by date, then id)
+  noon('2027-06-15');
+  const p1 = (await ok('POST', '/api/cards', { name: 'P', limit: 100 })).id, p2 = (await ok('POST', '/api/cards', { name: 'Q', limit: 100 })).id;
+  const rec = async (type, amount, day, cardId = p1) => (await ok('POST', '/api/transactions', { cardId, date: day, desc: type, cat: 'Other', type, amount })).id;
+  const drop = (txId) => ok('DELETE', '/api/transactions/' + txId);
+  // [month (null: payoff), paid] of a plan, oldest first
+  const status = async (planId) => (await data()).transactions.filter((x) => x.installmentId === planId).reverse().map((x) => [x.installmentNo, x.paid]);
+  const tv = await add({ name: 'TV', cardId: p1, amount: 100, tenor: 4, nextDate: '2027-04-10' });
+  const flags = async () => (await status(tv)).map((x) => x[1]);
+  assert.deepEqual(await status(tv), [[1, false], [2, false], [3, false]]);
+  const pay = await rec('Payment', 99, '2027-06-11');
+  assert.deepEqual(await flags(), [false, false, false]); // partly covered is not paid
+  const one = await rec('Payment', 1, '2027-06-11');
+  assert.deepEqual(await flags(), [true, false, false]); // exactly covered
+  await drop(one);
+  assert.deepEqual(await flags(), [false, false, false]); // deleting a payment flips it back
+  await drop(pay);
+  // a payment dated before the charges counts too; refunds are credits, fees are charges
+  const early = await rec('Payment', 150, '2027-01-01'), refund = await rec('Refund', 50, '2027-06-12');
+  assert.deepEqual(await flags(), [true, true, false]);
+  const fee = await rec('Fee/Interest', 1, '2027-04-01');
+  assert.deepEqual(await flags(), [true, false, false]);
+  await drop(fee);
+  // same day: the lower id first. This purchase is newer than month 2, but older by date than month 3
+  const same2 = await rec('Purchase', 100, '2027-05-10');
+  assert.deepEqual(await flags(), [true, true, false]);
+  const older = await rec('Purchase', 100, '2027-05-09');
+  assert.deepEqual(await flags(), [true, false, false]);
+  await drop(older);
+  const third = await rec('Payment', 100, '2027-06-13');
+  assert.deepEqual(await flags(), [true, true, false]); // covers the purchase between month 2 and 3
+  await drop(same2);
+  assert.deepEqual(await flags(), [true, true, true]);
+  // cards are separate, and a new month starts unpaid until it is covered; paying too much covers later months
+  await rec('Payment', 1000, '2027-06-14', p2);
+  const bike = await add({ name: 'Bike', cardId: p2, amount: 600, tenor: 3, nextDate: '2027-05-20' });
+  assert.deepEqual(await status(bike), [[1, true]]);
+  noon('2027-07-25');
+  assert.deepEqual([await flags(), await status(bike)], [[true, true, true, false], [[1, true], [2, false], [3, false]]]);
+  const last = await rec('Payment', 5000, '2027-07-25');
+  assert.deepEqual([await flags(), await status(bike)], [[true, true, true, true], [[1, true], [2, false], [3, false]]]);
+  for (const x of [early, refund, third, last]) await drop(x);
+  // a payoff is a charge like any other month
+  const car = await add({ name: 'Car', cardId: p1, amount: 10, tenor: 5, nextDate: '2027-07-25' });
+  await ok('POST', `/api/installments/${car}/payoff`, { amount: 35, date: '2027-07-25' });
+  assert.deepEqual(await status(car), [[1, false], [null, false]]);
+  const most = await rec('Payment', 444, '2027-07-25');
+  assert.deepEqual(await status(car), [[1, true], [null, false]]);
+  await rec('Payment', 1, '2027-07-25');
+  assert.deepEqual(await status(car), [[1, true], [null, true]]);
+  await drop(most);
+  // only in /api/data, and only on installments
+  d = await data();
+  assert.ok(d.transactions.every((x) => ('paid' in x) === (x.installmentId !== undefined)));
+  assert.ok((await ok('GET', '/api/export/backup.json')).data.transactions.every((x) => !('paid' in x)));
+  assert.match(await ok('GET', '/api/export.csv'), /^\uFEFF?Date,Card,Description,Category,Labels,Type,Amount \(Rp\)\n/);
+  await ok('POST', '/api/reset');
+  noon('2027-05-31');
+
   // deleting a card removes its plans; a moved transaction of such a plan stays
   const x1 = (await ok('POST', '/api/cards', { name: 'X' })).id, x2 = (await ok('POST', '/api/cards', { name: 'Y' })).id;
   const gone = await add({ cardId: x1, nextDate: '2027-05-31' });

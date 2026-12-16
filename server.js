@@ -459,6 +459,23 @@ function postDue(userId) {
 function catchUp(userId) {
   if (q(`SELECT 1 ${DUE} LIMIT 1`).get(userId, today())) tx(() => postDue(userId));
 }
+// Ids of the installment transactions that are paid. Payments are recorded per card, not per month, so a card's credits
+// settle its charges oldest first. rows: all transactions of a user, newest first (by date, then id).
+function paidInstallments(rows) {
+  const left = new Map(), paid = new Set(); // left: per card with installments, the credits not used up yet
+  for (const r of rows) if (r.installment_id !== null) left.set(r.card_id, 0);
+  if (!left.size) return paid;
+  const isCharge = (r) => r.type === 'Purchase' || r.type === 'Fee/Interest';
+  for (const r of rows) if (left.has(r.card_id) && !isCharge(r)) left.set(r.card_id, left.get(r.card_id) + r.amount);
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i];
+    if (!left.has(r.card_id)) continue;
+    if (isCharge(r)) left.set(r.card_id, left.get(r.card_id) - r.amount);
+    // Amounts are whole rupiah; the margin covers fractions stored by old versions.
+    if (r.installment_id !== null && (!isCharge(r) || left.get(r.card_id) > -0.01)) paid.add(r.id);
+  }
+  return paid;
+}
 function ensureCategory(userId, name) {
   if (!q('SELECT 1 FROM categories WHERE user_id = ? AND name = ? COLLATE NOCASE').get(userId, name)) q('INSERT INTO categories (user_id,name) VALUES (?,?)').run(userId, name);
 }
@@ -702,6 +719,7 @@ async function handleApi(req, res, url) {
     ensureLabels(user.id);
     catchUp(user.id);
     const lmap = labelMap(user.id);
+    const txs = q('SELECT * FROM transactions WHERE user_id = ? ORDER BY date DESC, id DESC').all(user.id), paid = paidInstallments(txs);
     return sendJson(res, 200, {
       labels: q('SELECT id, name, color FROM labels WHERE user_id = ? ORDER BY id').all(user.id).map((r) => ({ id: r.id, name: r.name, color: r.color })),
       user: { username: user.username, needsPin: user.needsPin },
@@ -709,7 +727,7 @@ async function handleApi(req, res, url) {
       limitGroups: q('SELECT * FROM limit_groups WHERE user_id = ? ORDER BY id').all(user.id).map(mapLimitGroup),
       installments: q('SELECT * FROM installments WHERE user_id = ? ORDER BY id').all(user.id).map(mapInstallment),
       categories: q('SELECT id, name FROM categories WHERE user_id = ? ORDER BY id').all(user.id).map((r) => ({ id: r.id, name: r.name })),
-      transactions: q('SELECT * FROM transactions WHERE user_id = ? ORDER BY date DESC, id DESC').all(user.id).map((r) => ({ ...mapTx(r), labels: lmap[r.id] || [] })),
+      transactions: txs.map((r) => ({ ...mapTx(r), ...(r.installment_id === null ? {} : { paid: paid.has(r.id) }), labels: lmap[r.id] || [] })),
       statements: q('SELECT * FROM statements WHERE user_id = ? ORDER BY due_date DESC, id DESC').all(user.id).map(mapStmt),
     });
   }

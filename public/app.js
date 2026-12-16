@@ -124,6 +124,8 @@
     if (bill) $('#pay-rem').textContent = rp(billInfo(bill).rem);
     var po = $('#payoffform'), plan = po && instOf(Number(po.dataset.id));
     if (plan) $('#po-rem').textContent = rp(instLeft(plan));
+    var im = $('#ins-months'), mp = im && instOf(Number(im.dataset.id));
+    if (mp) { tmp.innerHTML = instMonthsHtml(mp); syncText(im, tmp.firstChild); }
     syncInstPreview();
   });
 
@@ -825,6 +827,34 @@
     var k = x.billed + '/' + x.tenor;
     return '<div class="ins-prog"><span class="num">' + k + '</span><div class="bar" role="img" aria-label="' + t('inst.progressAria', { k: x.billed, n: x.tenor }) + '"><i style="width:' + (x.billed / x.tenor * 100).toFixed(2) + '%"></i></div></div>';
   }
+  // The recorded transactions of a plan (its months and a payoff). The server tells which ones are paid.
+  function instTxs(x) { return state.transactions.filter(function (y) { return y.installmentId === x.id; }); }
+  function instSummary(x) {
+    var txs = instTxs(x), unpaid = txs.filter(function (y) { return !y.paid; }).length;
+    var months = txs.filter(function (y) { return y.installmentNo != null; }).length;
+    // Months without a transaction are unknown, so they are never called paid.
+    var pill = unpaid ? '<span class="pill warn">' + t('inst.nUnpaid', { count: unpaid }) + '</span>'
+      : txs.length ? '<span class="pill ok">' + t(months < x.billed ? 'inst.recordedPaid' : 'inst.allPaid') + '</span>' : '';
+    return '<div class="ins-sum">' + pill + '<button type="button" class="btn ghost small" data-act="instmonths" data-id="' + x.id + '">' + t('inst.months') + '</button></div>';
+  }
+  function instMonthsHtml(x) {
+    var by = {}, payoff = null, h = '', k;
+    instTxs(x).forEach(function (y) { if (y.installmentNo == null) payoff = y; else by[y.installmentNo] = y; });
+    var row = function (name, date, amount, cls, status) {
+      return '<li' + (date ? '' : ' class="bare"') + '><span class="im-n num">' + name + '</span>' + (date ? '<span class="im-d">' + dshow(date) + '</span><span class="im-a num">' + amount + '</span>' : '') + '<span class="im-s"><span class="pill ' + cls + '">' + t(status) + '</span></span></li>';
+    };
+    var txRow = function (name, y) { return row(name, y.date, rpTx(y), y.paid ? 'ok' : 'warn', y.paid ? 'inst.paid' : 'inst.unpaid'); };
+    for (k = 1; k <= x.billed; k++) h += by[k] ? txRow(k + '/' + x.tenor, by[k]) : row(k + '/' + x.tenor, '', '', 'neutral', 'inst.notRecorded');
+    if (x.settledDate) {
+      if (payoff) h += txRow(t('inst.payoffRow'), payoff);
+      // One row for all months the payoff replaced.
+      if (x.billed < x.tenor) h += row((x.billed + 1 < x.tenor ? x.billed + 1 + '–' : '') + x.tenor + '/' + x.tenor, '', '', 'neutral', 'inst.early');
+    } else for (; k <= x.tenor; k++) h += row(k + '/' + x.tenor, addMonths(x.nextDate, k - x.billed - 1, x.billDay), rp(x.amount), 'neutral', 'inst.notYet');
+    return '<ul class="ins-months" id="ins-months" data-id="' + x.id + '">' + h + '</ul>';
+  }
+  function openInstMonths(x, fromEl) {
+    showSheet(t('inst.months'), '<p class="im-plan"><b>' + esc(x.name) + '</b><span class="muted small">' + esc(cardName(x.cardId)) + '</span></p><p class="hint">' + t('inst.monthsHint') + '</p>' + instMonthsHtml(x), '.sheet-head .iconbtn', fromEl);
+  }
   function instActs(x) {
     return rowActs('ins' + x.id, x.id, x.settledDate ? null : 'editinst', 'delinst', instActive(x) ? '<button class="btn ghost small" data-act="payoff" data-id="' + x.id + '">' + t('inst.payoff') + '</button>' : '');
   }
@@ -872,8 +902,10 @@
     var active = state.installments.filter(instActive).sort(function (a, b) { return a.nextDate < b.nextDate ? -1 : a.nextDate > b.nextDate ? 1 : a.id - b.id; });
     var done = state.installments.filter(function (x) { return !instActive(x); }).reverse(), found = foundHtml(foundPlans()), h = '';
     if (!state.installments.length) return found + '<div class="panel"><div class="empty big"><h2>' + t('inst.emptyTitle') + '</h2><p>' + t('inst.emptyText') + '</p><button class="btn primary" data-act="newinst">' + icon('plus') + t('inst.add') + '</button></div></div>';
-    h += '<div class="stats three" id="ins-stats">' + tile(t('inst.heldNow'), rp(active.reduce(function (n, x) { return n + instHeld(x); }, 0)), t('inst.heldNote')) +
-      tile(t('inst.duePerMonth'), rp(active.reduce(function (n, x) { return n + x.amount; }, 0)), t('inst.dueNote')) + tile(t('inst.active'), String(active.length), t('inst.planWord', { count: active.length })) + '</div>' + found;
+    var unpaid = state.transactions.reduce(function (n, y) { return y.installmentId != null && !y.paid ? n + y.amount : n; }, 0);
+    h += '<div class="stats" id="ins-stats">' + tile(t('inst.heldNow'), rp(active.reduce(function (n, x) { return n + instHeld(x); }, 0)), t('inst.heldNote')) +
+      tile(t('inst.duePerMonth'), rp(active.reduce(function (n, x) { return n + x.amount; }, 0)), t('inst.dueNote')) + tile(t('inst.active'), String(active.length), t('inst.planWord', { count: active.length })) +
+      tile(t('inst.unpaidNow'), rp(unpaid), t('inst.unpaidNote'), unpaid ? 'warn' : '') + '</div>' + found;
     h += '<section class="section" id="ins-active"><h2>' + t('inst.activeTitle') + '</h2>' + (active.length ? instList(active, true) : '<div class="panel"><div class="empty big"><p>' + t('inst.noneActive') + '</p></div></div>') + '</section>';
     if (done.length) h += '<section class="section" id="ins-done"><h2>' + t('inst.doneTitle') + '</h2>' + instList(done, false) + '</section>';
     return h;
@@ -881,13 +913,13 @@
   function instList(list, active) {
     if (phoneMq.matches) return '<div class="mlist">' + list.map(function (x) {
       return '<article class="mitem" data-inst="' + x.id + '"><div class="mi-top"><div class="mi-t"><h3>' + esc(x.name) + '</h3><p class="muted small">' + esc(cardName(x.cardId)) + instNote(x) + '</p></div>' + (active ? '' : '<span class="pill ok">' + instStatus(x) + '</span>') + '</div>' +
-        '<p class="mi-amt num">' + t('inst.perMonth', { amount: rp(x.amount) }) + '</p>' + instProgress(x) +
+        '<p class="mi-amt num">' + t('inst.perMonth', { amount: rp(x.amount) }) + '</p>' + instProgress(x) + instSummary(x) +
         (active ? factsHtml([[t('col.rem'), rp(instLeft(x))], [t('inst.next'), dshow(x.nextDate)], [t('inst.ends'), instEnd(x)]]) : '') + instWarn(x, 'p') + instActs(x) + '</article>';
     }).join('') + '</div>';
     var th = function (key, cls) { return '<th scope="col"' + (cls ? ' class="' + cls + '"' : '') + '>' + t(key) + '</th>'; };
     return '<div class="panel"><div class="scroll"><table class="bill-table"><thead><tr>' + th('inst.plan') + th('inst.progress') + th('inst.monthly', 'num') +
       (active ? th('col.rem', 'num') + th('inst.next') + th('inst.ends') : th('col.status')) + '<th scope="col"><span class="sr">' + t('common.actions') + '</span></th></tr></thead><tbody>' + list.map(function (x) {
-        return '<tr data-inst="' + x.id + '"><td><span class="strong">' + esc(x.name) + '</span><div class="muted small">' + esc(cardName(x.cardId)) + instNote(x) + '</div>' + instWarn(x, 'div') + '</td><td>' + instProgress(x) + '</td><td class="num">' + rp(x.amount) + '</td>' +
+        return '<tr data-inst="' + x.id + '"><td><span class="strong">' + esc(x.name) + '</span><div class="muted small">' + esc(cardName(x.cardId)) + instNote(x) + '</div>' + instWarn(x, 'div') + '</td><td><div class="ins-cell">' + instProgress(x) + instSummary(x) + '</div></td><td class="num">' + rp(x.amount) + '</td>' +
           (active ? '<td class="num strong">' + rp(instLeft(x)) + '</td><td class="nowrap">' + dshow(x.nextDate) + '</td><td class="nowrap">' + instEnd(x) + '</td>' : '<td><span class="pill ok">' + instStatus(x) + '</span></td>') +
           '<td class="acts">' + instActs(x) + '</td></tr>';
       }).join('') + '</tbody></table></div></div>';
@@ -1539,6 +1571,7 @@
     else if (a === 'newinst') openInstSheet(null, null, el);
     else if (a === 'editinst') openInstSheet(instOf(id), null, el);
     else if (a === 'payoff') openPayoffSheet(instOf(id), el);
+    else if (a === 'instmonths') openInstMonths(instOf(id), el);
     else if (a === 'insthold') { el.setAttribute('aria-checked', String(el.getAttribute('aria-checked') !== 'true')); syncInstPreview(); }
     else if (a === 'foundtrack') openInstSheet(null, foundPlans().find(function (p) { return p.id === id; }), el);
     else if (a === 'foundhide') { setHiddenFound(hiddenFound().concat(foundPlans().filter(function (p) { return p.id === id; }).map(function (p) { return p.key; }))); render(); }

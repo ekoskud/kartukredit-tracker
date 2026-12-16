@@ -1,6 +1,6 @@
 {
   "name": "kartu-kredit-tracker",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Self-hosted credit card bill and transaction tracker (Rupiah). No dependencies.",
   "main": "server.js",
   "scripts": { "start": "node server.js", "test": "node test/api.test.js && node test/limit-groups.test.js && node test/installments.test.js && node test/import.test.js && node test/backup.test.js" },

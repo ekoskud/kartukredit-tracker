@@ -18,6 +18,7 @@ A self-hosted web app to track credit card bills and transactions in Indonesian 
   - **Credit limit:** the bank holds the limit for every month that is not billed yet, so the app does too: available = limit - held by installments - balance. Billing a month moves it from held to balance, and paying the bill frees it. The held part is striped in the utilization bars. "Balance" stays the balance of your transactions. Turn off *Uses the card's credit limit* for installments that do not hold it.
   - **Do not record the original full purchase** as well: it would count twice.
   - **Found in your transactions:** months you recorded by hand (a Purchase ending in "3/12") can be tracked in one tap. The existing transactions are linked, not added again.
+  - **Paid or not:** *Months* lists every month of an installment as paid, unpaid, not billed yet or not recorded. Payments are recorded per card, so a card's payments and refunds settle its oldest charges first. Record every card payment to keep this right.
   - **Pay off early** records one purchase for the amount charged and releases the limit. Deleting an installment keeps its transactions. Deleting a recorded month does not bring it back.
 - **Billing:** statements with minimum due, status (Upcoming, Due soon, Min paid, Overdue, Paid). "Record payment" also creates a Payment transaction, so balances stay correct.
 - **Settings:** edit categories and labels, change PIN, download a full backup or restore one, export transactions as CSV, reset data.
