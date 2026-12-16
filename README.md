@@ -141,7 +141,7 @@ Runs an end-to-end API test (PIN setup and unlock, cards, transactions, labels, 
 - `server.js` - HTTP server, API, authentication and SQLite schema (no dependencies)
 - `backup.js`, `restore.js` - automatic backups and the restore command
 - `pdf.js` - small built-in PDF writer used for the transaction export (no dependencies)
-- `public/` - the web app (HTML, CSS, JavaScript, fonts, favicon and icons); `public/strings.js` holds the English and Indonesian texts
+- `public/` - the web app (HTML, CSS, JavaScript, fonts, favicon and icons); `public/strings.js` holds the English and Indonesian texts, `public/update.js` offers a reload when a newer release is live (it compares build ids with `GET /api/version`)
 - `test/` - API, shared limit, installment, in-app backup and restore, and database backup tests
 
 ### Changes in 1.4

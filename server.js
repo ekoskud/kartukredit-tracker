@@ -653,6 +653,8 @@ async function handleApi(req, res, url) {
 
   if (method === 'GET' && p === '/api/health') return sendJson(res, 200, { ok: true });
 
+  if (method === 'GET' && p === '/api/version') return sendJson(res, 200, { build: INDEX.build });
+
   if (method === 'GET' && p === '/api/config') return sendJson(res, 200, { auth: authStatus(), ...(HUB_URL ? { hubUrl: HUB_URL } : {}) });
 
   if (p === '/api/auth/setup' && method === 'POST') {
@@ -1034,13 +1036,20 @@ async function handleApi(req, res, url) {
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
 // Cloudflare rewrites Cache-Control on .js/.css, so index.html points at content-hashed URLs
 // (./app.js?v=<hash>) to bust stale caches after a deploy. Computed once: files are read-only.
-const INDEX_HTML = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8').replace(
-  /(href|src)="\.\/([\w.-]+\.(?:css|js))"/g,
-  (m, attr, name) => {
-    let data;
-    try { data = fs.readFileSync(path.join(PUBLIC_DIR, name)); } catch { return m; }
-    return `${attr}="./${name}?v=${crypto.createHash('sha256').update(data).digest('hex').slice(0, 10)}"`;
-  });
+// The build id is a hash of the result, so it changes only with the front end; public/update.js compares it with /api/version.
+function versionedIndexHtml(dir) {
+  const hash = (data) => crypto.createHash('sha256').update(data).digest('hex').slice(0, 10);
+  const page = fs.readFileSync(path.join(dir, 'index.html'), 'utf8').replace(
+    /(href|src)="\.\/([\w.-]+\.(?:css|js))"/g,
+    (m, attr, name) => {
+      let data;
+      try { data = fs.readFileSync(path.join(dir, name)); } catch { return m; }
+      return `${attr}="./${name}?v=${hash(data)}"`;
+    });
+  const build = hash(page);
+  return { build, html: page.replace('</head>', `  <meta name="suite-build" content="${build}">\n</head>`) };
+}
+const INDEX = versionedIndexHtml(PUBLIC_DIR);
 function serveStatic(req, res, url) {
   let rel;
   try { rel = decodeURIComponent(url.pathname); } catch { res.writeHead(400); return res.end('Bad request'); }
@@ -1048,7 +1057,7 @@ function serveStatic(req, res, url) {
   if (rel === '/') rel = '/index.html';
   if (rel === '/index.html') {
     res.writeHead(200, { 'Content-Type': MIME['.html'], 'Cache-Control': 'no-cache' });
-    return res.end(req.method === 'HEAD' ? undefined : INDEX_HTML);
+    return res.end(req.method === 'HEAD' ? undefined : INDEX.html);
   }
   const file = path.normalize(path.join(PUBLIC_DIR, rel));
   if (!file.startsWith(PUBLIC_DIR + path.sep)) { res.writeHead(403); return res.end('Forbidden'); }
@@ -1111,4 +1120,4 @@ if (require.main === module) {
   process.once('SIGTERM', shutdown);
   process.once('SIGINT', shutdown);
 }
-module.exports = { server };
+module.exports = { server, versionedIndexHtml };

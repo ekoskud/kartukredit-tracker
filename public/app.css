@@ -163,6 +163,7 @@ input[aria-invalid="true"] { border-color: var(--ds-bad); }
 }
 .shell:has(.pickbar) .bottom { visibility: hidden; }
 .shell:has(.pickbar) .content { padding-bottom: calc(140px + env(safe-area-inset-bottom, 0px)); }
+body:has(.pickbar) #update-banner { bottom: calc(138px + env(safe-area-inset-bottom, 0px)); }
 .pick-top { display: flex; align-items: center; gap: 8px; }
 .pick-top b { flex: 1; font-size: 14.5px; font-weight: 600; }
 .pick-top .iconbtn { display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; border-radius: 50%; }

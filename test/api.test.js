@@ -1,8 +1,8 @@
 'use strict';
 // End-to-end API test. Uses a throwaway database. Run: npm test
-const os = require('node:os'), path = require('node:path'), assert = require('node:assert/strict');
+const fs = require('node:fs'), os = require('node:os'), path = require('node:path'), assert = require('node:assert/strict');
 process.env.DB_PATH = path.join(os.tmpdir(), 'kk-test-' + Date.now() + '.db');
-const { server } = require('../server.js');
+const { server, versionedIndexHtml } = require('../server.js');
 
 let base, cookie = '';
 async function call(method, p, body, extra = {}) {
@@ -165,8 +165,31 @@ function rawStatus(base, p, host, { method = 'GET', headers = {}, body } = {}) {
   // static
   r = await fetch(base + '/'); assert.equal(r.status, 200);
   const html = await r.text();
-  for (const a of ['style.css', 'shared.css', 'app.css', 'theme.js', 'privacy.js', 'i18n.js', 'strings.js', 'app.js']) assert.match(html, new RegExp(`"\\./${a.replace('.', '\\.')}\\?v=[0-9a-f]{10}"`));
+  for (const a of ['style.css', 'shared.css', 'app.css', 'theme.js', 'privacy.js', 'i18n.js', 'update.js', 'strings.js', 'app.js']) assert.match(html, new RegExp(`"\\./${a.replace('.', '\\.')}\\?v=[0-9a-f]{10}"`));
   assert.equal(r.headers.get('cache-control'), 'no-cache');
+  // build id: same as the meta tag, no sign-in and no X-Requested-With needed, never touches a session
+  r = await fetch(base + '/api/version'); assert.equal(r.status, 200);
+  assert.equal(r.headers.get('cache-control'), 'no-store');
+  const version = await r.json();
+  assert.deepEqual(Object.keys(version), ['build']);
+  assert.match(version.build, /^[0-9a-f]{10}$/);
+  assert.deepEqual([...html.matchAll(/<meta name="suite-build" content="([^"]*)">/g)].map((m) => m[1]), [version.build]);
+  const sdb = new DatabaseSync(process.env.DB_PATH);
+  const sessions = () => sdb.prepare('SELECT * FROM sessions ORDER BY token_hash').all();
+  const sessionsBefore = sessions(); assert.ok(sessionsBefore.length);
+  r = await fetch(base + '/api/version', { headers: { cookie: ownerCookie } }); assert.equal(r.status, 200);
+  assert.equal(r.headers.get('set-cookie'), null);
+  assert.deepEqual(sessions(), sessionsBefore);
+  sdb.close();
+  r = await fetch(base + '/api/health'); assert.deepEqual(await r.json(), { ok: true });
+  // ... and it changes only when a front-end file changes
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kk-build-'));
+  fs.cpSync(path.join(__dirname, '..', 'public'), dir, { recursive: true });
+  const builds = new Set([versionedIndexHtml(dir).build, versionedIndexHtml(dir).build, version.build]);
+  assert.equal(builds.size, 1);
+  for (const f of ['app.js', 'update.js', 'shared.css', 'index.html']) { fs.appendFileSync(path.join(dir, f), '\n'); builds.add(versionedIndexHtml(dir).build); }
+  assert.equal(builds.size, 5);
+  fs.rmSync(dir, { recursive: true, force: true });
   r = await fetch(base + '/app.js?v=whatever'); assert.equal(r.status, 200); assert.match(r.headers.get('content-type'), /javascript/);
   r = await fetch(base + '/..%2fserver.js'); assert.notEqual(r.status, 200);
   r = await fetch(base + '/%E0%A4%A'); assert.equal(r.status, 400);
