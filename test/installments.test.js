@@ -24,7 +24,8 @@ INSERT INTO transactions (id, user_id, card_id, date, description, category, typ
 `);
 const { server } = require('../server.js');
 const SERVER = require.resolve('../server.js');
-const oldRows = raw.prepare('SELECT * FROM transactions').all().map((r) => ({ ...r }));
+// Named columns: on Node 22 the first SELECT * of a connection opened before the migration still has the old columns.
+const oldRows = raw.prepare('SELECT id, user_id, card_id, date, description, category, type, amount, installment_id, installment_no FROM transactions').all().map((r) => ({ ...r }));
 assert.deepEqual(oldRows, [{ id: 1, user_id: 1, card_id: 1, date: '2026-01-01', description: 'Old', category: 'Other', type: 'Purchase', amount: 5, installment_id: null, installment_no: null }]);
 raw.exec('PRAGMA foreign_keys = ON; DELETE FROM users');
 
