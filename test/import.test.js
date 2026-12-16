@@ -67,7 +67,7 @@ async function view() {
   const file = r.json, text = r.text;
   assert.equal(text, JSON.stringify(file, null, 2));
   assert.deepEqual([file.app, file.version, Object.keys(file), Object.keys(file.data)],
-    ['kartukredit-tracker', 1, ['app', 'version', 'exported', 'data'], ['cards', 'categories', 'labels', 'transactions', 'statements', 'limitGroups']]);
+    ['kartukredit-tracker', 1, ['app', 'version', 'exported', 'data'], ['cards', 'categories', 'labels', 'transactions', 'statements', 'limitGroups', 'installments']]);
   assert.equal(new Date(file.exported).toISOString(), file.exported);
   const raw = new (require('node:sqlite').DatabaseSync)(process.env.DB_PATH);
   const u = raw.prepare('SELECT * FROM users').get();
@@ -105,7 +105,7 @@ async function view() {
   await reject(edit((d, f) => { f.version = 2; }), NOT);
   await reject(edit((d, f) => { f.data = null; }), NOT);
   await reject(edit((d, f) => { f.data = []; }), NOT);
-  // limitGroups is optional and covered by limit-groups.test.js
+  // limitGroups and installments are optional and covered by limit-groups.test.js and installments.test.js
   for (const [k, kind] of Object.entries({ cards: 'Card', categories: 'Category', labels: 'Label', transactions: 'Transaction', statements: 'Statement' })) {
     await reject(edit((d) => { delete d[k]; }), NOT);
     await reject(edit((d) => { d[k] = { length: 1 }; }), NOT);

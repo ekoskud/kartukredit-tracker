@@ -36,6 +36,14 @@ const HUB_URL = (() => {
   console.warn('Ignoring HUB_URL: use a path starting with / or an http(s) URL.');
   return '';
 })();
+// Installments are billed by calendar date. Containers usually run in UTC, so "today" is always taken in the
+// users' own time zone instead of the server's.
+const APP_TZ = (() => {
+  const v = (process.env.APP_TZ || '').trim() || 'Asia/Jakarta';
+  try { new Intl.DateTimeFormat('en', { timeZone: v }); return v; } catch { /* invalid */ }
+  console.warn('Ignoring APP_TZ: use a time zone name such as Asia/Jakarta.');
+  return 'Asia/Jakarta';
+})();
 const SESSION_DAYS = 30;
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
@@ -45,6 +53,7 @@ const TYPES = ['Purchase', 'Payment', 'Refund', 'Fee/Interest'];
 const MAX_LABELS_PER_TX = 3;
 const MAX_LABELS = 20;
 const LABEL_COLORS = ['#2F5FD0', '#7B3FBF', '#1E7B4F', '#B26A00', '#B3261E', '#0F766E', '#B0307A', '#44546A'];
+const MAX_TENOR = 120;
 const BACKUP_APP = 'kartukredit-tracker';
 const MAX_BACKUP_BYTES = 20 * 1024 * 1024;
 const DEFAULT_LABELS = [['Personal', '#2F5FD0'], ['Work', '#7B3FBF'], ['Family', '#1E7B4F'], ['Reimbursable', '#B26A00'], ['Important', '#B3261E']];
@@ -133,6 +142,28 @@ try { db.exec('ALTER TABLE users ADD COLUMN pin_set INTEGER NOT NULL DEFAULT 0')
 
 // Cards in the same group share one credit limit; their own credit_limit is kept for when they leave.
 try { db.exec('ALTER TABLE cards ADD COLUMN limit_group_id INTEGER REFERENCES limit_groups(id) ON DELETE SET NULL'); } catch (e) { /* column already exists */ }
+// Bank installments: "billed" of "tenor" months are posted as Purchases, the next one on next_date. bill_day keeps the
+// day of the month across short months (31 -> Feb 28 -> Mar 31). settled_date is set when the rest was paid off early.
+db.exec(`
+CREATE TABLE IF NOT EXISTS installments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  card_id INTEGER NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  category TEXT NOT NULL,
+  amount REAL NOT NULL,
+  tenor INTEGER NOT NULL,
+  billed INTEGER NOT NULL DEFAULT 0,
+  next_date TEXT NOT NULL,
+  bill_day INTEGER NOT NULL,
+  holds_limit INTEGER NOT NULL DEFAULT 1,
+  settled_date TEXT NOT NULL DEFAULT ''
+)`);
+// installment_no is the month of the plan; it is NULL for a payoff.
+try { db.exec('ALTER TABLE transactions ADD COLUMN installment_id INTEGER REFERENCES installments(id) ON DELETE SET NULL'); } catch (e) { /* column already exists */ }
+try { db.exec('ALTER TABLE transactions ADD COLUMN installment_no INTEGER'); } catch (e) { /* column already exists */ }
+// A month can never be posted twice.
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_tx_installment ON transactions (installment_id, installment_no) WHERE installment_id IS NOT NULL AND installment_no IS NOT NULL');
 // A release without groups may have deleted cards in the meantime and left groups without cards.
 db.exec('DELETE FROM limit_groups WHERE NOT EXISTS (SELECT 1 FROM cards WHERE limit_group_id = limit_groups.id)');
 
@@ -218,6 +249,10 @@ function date(v, name) {
   if (Number.isNaN(t) || new Date(t).toISOString().slice(0, 10) !== v) throw bad(`${name} must be a valid date`);
   return v;
 }
+function whole(v, name, min, max) {
+  if (!Number.isInteger(v) || v < min || v > max) throw bad(`${name} must be between ${min} and ${max}`);
+  return v;
+}
 function ownCard(userId, id) {
   const c = q('SELECT id FROM cards WHERE id = ? AND user_id = ?').get(Number(id), userId);
   if (!c) throw bad('Choose one of your cards');
@@ -294,12 +329,25 @@ function limitGroupValues(b) {
   if (limit <= 0) throw bad('Shared limit must be more than zero');
   return [name, limit];
 }
+function installmentValues(b, resolveCard) {
+  const amount = money(b.amount, 'Monthly amount');
+  if (amount <= 0) throw bad('Monthly amount must be more than zero');
+  const nextDate = date(b.nextDate, 'Next billing date');
+  if (nextDate < '2000-01-01') throw bad('Next billing date must be a valid date');
+  if (b.holdsLimit !== undefined && typeof b.holdsLimit !== 'boolean') throw bad('The credit limit setting must be on or off');
+  // 190 leaves room for the " 120/120" added to each transaction.
+  return [resolveCard(b.cardId), str(b.name, 'Installment name', { max: 190 }), str(b.cat, 'Category', { max: 40 }), amount,
+    whole(b.tenor, 'Number of months', 2, MAX_TENOR), nextDate, b.holdsLimit === false ? 0 : 1];
+}
 const categoryName = (b) => str(b.name, 'Category', { max: 40 });
 
 /* row mappers (API names match the front end) */
 const mapCard = (r) => ({ id: r.id, name: r.name, issuer: r.issuer, last4: r.last4, limit: r.credit_limit, closeDay: r.close_day, dueDay: r.due_day, fee: r.annual_fee, limitGroupId: r.limit_group_id });
 const mapLimitGroup = (r) => ({ id: r.id, name: r.name, limit: r.credit_limit });
-const mapTx = (r) => ({ id: r.id, cardId: r.card_id, date: r.date, desc: r.description, cat: r.category, type: r.type, amount: r.amount });
+const mapTx = (r) => ({ id: r.id, cardId: r.card_id, date: r.date, desc: r.description, cat: r.category, type: r.type, amount: r.amount,
+  ...(r.installment_id === null ? {} : { installmentId: r.installment_id, installmentNo: r.installment_no }) });
+const mapInstallment = (r) => ({ id: r.id, cardId: r.card_id, name: r.name, cat: r.category, amount: r.amount, tenor: r.tenor, billed: r.billed,
+  nextDate: r.next_date, billDay: r.bill_day, holdsLimit: !!r.holds_limit, settledDate: r.settled_date });
 const mapStmt = (r) => ({ id: r.id, cardId: r.card_id, stmtDate: r.stmt_date, dueDate: r.due_date, stmtBal: r.stmt_balance, minDue: r.min_due, paid: r.paid, paidDate: r.paid_date });
 
 /* ---------------- auth ---------------- */
@@ -364,6 +412,57 @@ setInterval(() => {
   for (const [k, list] of attempts) if (!list.some((t) => now - t < 15 * 60e3)) attempts.delete(k);
 }, 5 * 60e3).unref();
 
+/* ---------------- installments ---------------- */
+// Today as YYYY-MM-DD in APP_TZ.
+function today() {
+  const p = {};
+  for (const x of new Intl.DateTimeFormat('en', { timeZone: APP_TZ, calendar: 'gregory', numberingSystem: 'latn', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date())) p[x.type] = x.value;
+  return `${p.year}-${p.month}-${p.day}`;
+}
+// The given day in the month of an ISO date, or the last day of a shorter month.
+function onDay(iso, day) {
+  const last = new Date(Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)), 0)).getUTCDate();
+  return iso.slice(0, 8) + String(Math.min(day, last)).padStart(2, '0');
+}
+function nextMonth(iso, day) {
+  const y = Number(iso.slice(0, 4)), m = Number(iso.slice(5, 7));
+  return onDay(`${m === 12 ? y + 1 : y}-${String(m === 12 ? 1 : m + 1).padStart(2, '0')}-01`, day);
+}
+// The month number k of a description that ends in " k/n", or null.
+function monthOf(desc) {
+  const m = desc.trim().match(/\S\s+(\d{1,3})\/(\d{1,3})$/), k = m ? Number(m[1]) : 0, n = m ? Number(m[2]) : 0;
+  return k >= 1 && k <= n && n >= 2 ? k : null;
+}
+// Adds a Purchase of a plan with the labels of the plan's latest month. Call inside tx().
+function postInstallment(r, { no, date: d, desc, amount }) {
+  const prev = q('SELECT id FROM transactions WHERE installment_id = ? AND installment_no IS NOT NULL ORDER BY installment_no DESC LIMIT 1').get(r.id);
+  const id = Number(q('INSERT INTO transactions (user_id,card_id,date,description,category,type,amount,installment_id,installment_no) VALUES (?,?,?,?,?,?,?,?,?)')
+    .run(r.user_id, r.card_id, d, desc, r.category, 'Purchase', amount, r.id, no).lastInsertRowid);
+  if (prev) setTxLabels(id, q('SELECT label_id FROM transaction_labels WHERE transaction_id = ?').all(prev.id).map((x) => x.label_id));
+}
+const DUE = "FROM installments WHERE user_id = ? AND settled_date = '' AND billed < tenor AND next_date <= ?";
+// Posts every month that is due, including missed ones. "billed" moves on with each post, so a month that the user
+// deletes later does not come back. Call inside tx().
+function postDue(userId) {
+  const now = today();
+  for (const r of q(`SELECT * ${DUE} ORDER BY next_date, id`).all(userId, now)) {
+    let { billed, next_date: next } = r;
+    while (billed < r.tenor && next <= now) {
+      billed++;
+      postInstallment(r, { no: billed, date: next, desc: `${r.name} ${billed}/${r.tenor}`, amount: r.amount });
+      next = nextMonth(next, r.bill_day);
+    }
+    q('UPDATE installments SET billed = ?, next_date = ? WHERE id = ?').run(billed, next, r.id);
+  }
+}
+// There is no scheduler: reads that show or export transactions call this first.
+function catchUp(userId) {
+  if (q(`SELECT 1 ${DUE} LIMIT 1`).get(userId, today())) tx(() => postDue(userId));
+}
+function ensureCategory(userId, name) {
+  if (!q('SELECT 1 FROM categories WHERE user_id = ? AND name = ? COLLATE NOCASE').get(userId, name)) q('INSERT INTO categories (user_id,name) VALUES (?,?)').run(userId, name);
+}
+
 /* ---------------- sample data ---------------- */
 function isoOffset(n) {
   const d = new Date(); d.setDate(d.getDate() + n);
@@ -400,6 +499,7 @@ const NOT_BACKUP = 'This file is not a Kartu Kredit Tracker backup.';
 // Everything the user entered, in id order. Ids only link records inside the file; restore assigns new ones.
 function backupData(userId) {
   ensureLabels(userId);
+  catchUp(userId);
   const lmap = labelMap(userId);
   const all = (table) => q(`SELECT * FROM ${table} WHERE user_id = ? ORDER BY id`).all(userId);
   return {
@@ -409,6 +509,7 @@ function backupData(userId) {
     transactions: all('transactions').map((r) => ({ ...mapTx(r), labels: lmap[r.id] || [] })),
     statements: all('statements').map(mapStmt),
     limitGroups: all('limit_groups').map(mapLimitGroup),
+    installments: all('installments').map(mapInstallment),
   };
 }
 // Checks a whole backup with the same rules as normal edits, without touching the database.
@@ -418,7 +519,8 @@ function readBackup(b) {
   if (b.app !== BACKUP_APP || b.version !== 1 || !d || typeof d !== 'object' || Array.isArray(d)) throw bad(NOT_BACKUP);
   for (const k of ['cards', 'categories', 'labels', 'transactions', 'statements']) if (!Array.isArray(d[k])) throw bad(NOT_BACKUP);
   const groups = d.limitGroups === undefined ? [] : d.limitGroups; // not in files made before shared limits existed
-  if (!Array.isArray(groups)) throw bad(NOT_BACKUP);
+  const plans = d.installments === undefined ? [] : d.installments; // not in files made before installments existed
+  if (!Array.isArray(groups) || !Array.isArray(plans)) throw bad(NOT_BACKUP);
   const each = (list, kind, fn) => list.map((r, i) => {
     if (!r || typeof r !== 'object' || Array.isArray(r)) throw bad(`${kind} ${i + 1} in the backup is not valid.`);
     try { return fn(r, i); } catch (e) {
@@ -449,9 +551,29 @@ function readBackup(b) {
     if (!d.cards.some((c) => c && c.limitGroupId === r.id)) throw bad('No card in the backup uses this shared limit');
     return v;
   });
+  const cards = each(d.cards, 'Card', (r, i) => { register(cardPos, r.id, i); return { v: cardValues(r), group: r.limitGroupId == null ? null : groupOf(r.limitGroupId) }; });
+  const planPos = new Map(), planOf = resolver(planPos, 'Installment is not in the backup'), months = new Set();
+  const installments = each(plans, 'Installment', (r, i) => {
+    register(planPos, r.id, i);
+    const v = installmentValues(r, cardOf), [, , , , tenor, nextDate] = v;
+    const day = dayOfMonth(r.billDay, 'Billing day') ?? Number(nextDate.slice(8));
+    if (onDay(nextDate, day) !== nextDate) throw bad('Billing day does not match the next billing date');
+    return [...v, whole(r.billed, 'Months already billed', 0, tenor), day, r.settledDate == null || r.settledDate === '' ? '' : date(r.settledDate, 'Payoff date')];
+  });
+  // [position of the plan, month] or [null, null]; a payoff has a plan but no month.
+  const planLink = (r) => {
+    const no = r.installmentNo ?? null;
+    if (r.installmentId == null && no === null) return [null, null];
+    const plan = planOf(r.installmentId);
+    if (no === null) return [plan, null];
+    whole(no, 'Installment month', 1, plans[plan].tenor);
+    if (no > plans[plan].billed) throw bad('Installment month is not billed yet');
+    if (months.has(plan + '/' + no)) throw bad('Installment month is used more than once');
+    months.add(plan + '/' + no);
+    return [plan, no];
+  };
   return {
-    limitGroups,
-    cards: each(d.cards, 'Card', (r, i) => { register(cardPos, r.id, i); return { v: cardValues(r), group: r.limitGroupId == null ? null : groupOf(r.limitGroupId) }; }),
+    limitGroups, cards, installments,
     categories: each(d.categories, 'Category', (r) => { const n = categoryName(r); unique(catNames, n, 'That category already exists'); return n; }),
     labels: each(d.labels, 'Label', (r, i) => {
       if (i >= MAX_LABELS) throw bad(`You can have up to ${MAX_LABELS} labels`);
@@ -460,7 +582,7 @@ function readBackup(b) {
       unique(labelNames, v[0], 'That label already exists');
       return v;
     }),
-    transactions: each(d.transactions, 'Transaction', (r) => ({ v: txValues(r, cardOf), labels: labelIds(null, r.labels, labelOf) })),
+    transactions: each(d.transactions, 'Transaction', (r) => ({ v: txValues(r, cardOf), labels: labelIds(null, r.labels, labelOf), plan: planLink(r) })),
     // Payments add up over time, so the paid total may exceed the limit for a single amount.
     statements: each(d.statements, 'Statement', (r) => [...stmtValues(r, cardOf),
       money(r.paid, 'Paid amount', Number.MAX_SAFE_INTEGER), r.paidDate === '' ? '' : date(r.paidDate, 'Payment date')]),
@@ -471,13 +593,14 @@ function restoreBackup(userId, data) {
   const insert = (sql, values) => Number(q(sql).run(userId, ...values).lastInsertRowid);
   try {
     tx(() => {
-      for (const table of ['cards', 'limit_groups', 'categories', 'labels']) q(`DELETE FROM ${table} WHERE user_id = ?`).run(userId); // cards cascade to transactions and statements
+      for (const table of ['cards', 'limit_groups', 'categories', 'labels']) q(`DELETE FROM ${table} WHERE user_id = ?`).run(userId); // cards cascade to transactions, statements and installments
       const groups = data.limitGroups.map((v) => insert('INSERT INTO limit_groups (user_id,name,credit_limit) VALUES (?,?,?)', v));
       const cards = data.cards.map(({ v, group }) => insert('INSERT INTO cards (user_id,name,issuer,last4,credit_limit,close_day,due_day,annual_fee,limit_group_id) VALUES (?,?,?,?,?,?,?,?,?)', [...v, group === null ? null : groups[group]]));
       data.categories.forEach((n) => insert('INSERT INTO categories (user_id,name) VALUES (?,?)', [n]));
       const labels = data.labels.map((v) => insert('INSERT INTO labels (user_id,name,color) VALUES (?,?,?)', v));
-      for (const { v: [card, ...rest], labels: ls } of data.transactions) {
-        const id = insert('INSERT INTO transactions (user_id,card_id,date,description,category,type,amount) VALUES (?,?,?,?,?,?,?)', [cards[card], ...rest]);
+      const plans = data.installments.map(([card, ...rest]) => insert('INSERT INTO installments (user_id,card_id,name,category,amount,tenor,next_date,holds_limit,billed,bill_day,settled_date) VALUES (?,?,?,?,?,?,?,?,?,?,?)', [cards[card], ...rest]));
+      for (const { v: [card, ...rest], labels: ls, plan: [plan, no] } of data.transactions) {
+        const id = insert('INSERT INTO transactions (user_id,card_id,date,description,category,type,amount,installment_id,installment_no) VALUES (?,?,?,?,?,?,?,?,?)', [cards[card], ...rest, plan === null ? null : plans[plan], no]);
         if (ls.length) setTxLabels(id, ls.map((l) => labels[l]));
       }
       // The matching Payment transactions are already in the backup, so "paid" is stored as is.
@@ -577,12 +700,14 @@ async function handleApi(req, res, url) {
 
   if (p === '/api/data' && method === 'GET') {
     ensureLabels(user.id);
+    catchUp(user.id);
     const lmap = labelMap(user.id);
     return sendJson(res, 200, {
       labels: q('SELECT id, name, color FROM labels WHERE user_id = ? ORDER BY id').all(user.id).map((r) => ({ id: r.id, name: r.name, color: r.color })),
       user: { username: user.username, needsPin: user.needsPin },
       cards: q('SELECT * FROM cards WHERE user_id = ? ORDER BY id').all(user.id).map(mapCard),
       limitGroups: q('SELECT * FROM limit_groups WHERE user_id = ? ORDER BY id').all(user.id).map(mapLimitGroup),
+      installments: q('SELECT * FROM installments WHERE user_id = ? ORDER BY id').all(user.id).map(mapInstallment),
       categories: q('SELECT id, name FROM categories WHERE user_id = ? ORDER BY id').all(user.id).map((r) => ({ id: r.id, name: r.name })),
       transactions: q('SELECT * FROM transactions WHERE user_id = ? ORDER BY date DESC, id DESC').all(user.id).map((r) => ({ ...mapTx(r), labels: lmap[r.id] || [] })),
       statements: q('SELECT * FROM statements WHERE user_id = ? ORDER BY due_date DESC, id DESC').all(user.id).map(mapStmt),
@@ -590,6 +715,7 @@ async function handleApi(req, res, url) {
   }
 
   if (p === '/api/export.csv' && method === 'GET') {
+    catchUp(user.id);
     const rows = q(`SELECT t.date, c.name AS card, t.description, t.category, t.type, t.amount,
         (SELECT GROUP_CONCAT(l.name, '; ') FROM transaction_labels tl JOIN labels l ON l.id = tl.label_id WHERE tl.transaction_id = t.id) AS labels
       FROM transactions t JOIN cards c ON c.id = t.card_id WHERE t.user_id = ? ORDER BY t.date, t.id`).all(user.id);
@@ -647,7 +773,7 @@ async function handleApi(req, res, url) {
   }
   if (p === '/api/reset' && method === 'POST') {
     tx(() => {
-      q('DELETE FROM cards WHERE user_id = ?').run(user.id); // cascades to transactions and statements
+      q('DELETE FROM cards WHERE user_id = ?').run(user.id); // cascades to transactions, statements and installments
       q('DELETE FROM limit_groups WHERE user_id = ?').run(user.id);
     });
     return sendJson(res, 200, { ok: true });
@@ -708,6 +834,82 @@ async function handleApi(req, res, url) {
     if (method === 'DELETE') {
       // Its cards stay and go back to their own limit (ON DELETE SET NULL).
       if (!q('DELETE FROM limit_groups WHERE id = ? AND user_id = ?').run(id, user.id).changes) throw new HttpError(404, 'Shared limit not found');
+      return sendJson(res, 200, { ok: true });
+    }
+  }
+
+  /* installments */
+  if (p === '/api/installments' && method === 'POST') {
+    const b = await readBody(req);
+    const id = tx(() => {
+      const v = installmentValues(b, (c) => ownCard(user.id, c)), [card, , cat, , tenor, nextDate] = v;
+      const billed = whole(b.billed ?? 0, 'Months already billed', 0, tenor - 1);
+      // Purchases recorded by hand become months of the plan, so nothing is posted twice.
+      if (b.transactionIds !== undefined && !Array.isArray(b.transactionIds)) throw bad('Linked transactions must be a list');
+      const links = new Map();
+      for (const t of new Set(b.transactionIds || [])) {
+        const r = Number.isInteger(t) ? q('SELECT * FROM transactions WHERE id = ? AND user_id = ?').get(t, user.id) : null;
+        if (!r || r.card_id !== card || r.type !== 'Purchase') throw bad('Choose purchases on the same card');
+        if (r.installment_id !== null) throw bad('A transaction already belongs to another installment');
+        const no = monthOf(r.description);
+        if (no === null) throw bad('Linked transactions must end in a month such as 1/12');
+        if (no > billed) throw bad('Months already billed must include the linked transactions');
+        if (links.has(no)) throw bad('Two linked transactions are for the same month');
+        links.set(no, r);
+      }
+      // A plan billed on Jan 31 and next on Feb 28 belongs to day 31, not 28.
+      const day = Math.max(...[...links.values()].map((r) => Number(r.date.slice(8))), 1);
+      const billDay = onDay(nextDate, day) === nextDate ? day : Number(nextDate.slice(8));
+      ensureCategory(user.id, cat);
+      const newId = Number(q('INSERT INTO installments (user_id,card_id,name,category,amount,tenor,next_date,holds_limit,billed,bill_day) VALUES (?,?,?,?,?,?,?,?,?,?)')
+        .run(user.id, ...v, billed, billDay).lastInsertRowid);
+      for (const [no, r] of links) q('UPDATE transactions SET installment_id = ?, installment_no = ? WHERE id = ?').run(newId, no, r.id);
+      return newId;
+    });
+    return sendJson(res, 201, { id });
+  }
+  if ((m = p.match(/^\/api\/installments\/(\d+)(\/payoff)?$/))) {
+    const id = Number(m[1]);
+    const plan = () => q('SELECT * FROM installments WHERE id = ? AND user_id = ?').get(id, user.id);
+    if (!plan()) throw new HttpError(404, 'Installment not found');
+    // Months that are due belong to the plan as it was. "billed" is what the client saw: if a month was posted since,
+    // its amounts and dates are out of date and must not be saved.
+    const current = (b) => {
+      postDue(user.id);
+      const r = plan();
+      if (!r) throw new HttpError(404, 'Installment not found');
+      if (r.settled_date) throw new HttpError(409, 'This installment is already paid off');
+      if (b.billed !== undefined && b.billed !== r.billed) throw new HttpError(409, 'A new month was billed in the meantime. Check the installment and try again.');
+      return r;
+    };
+    if (m[2] && method === 'POST') {
+      const b = await readBody(req);
+      const amount = money(b.amount, 'Amount'), d = date(b.date, 'Payoff date');
+      tx(() => {
+        const r = current(b);
+        if (r.billed >= r.tenor) throw new HttpError(409, 'This installment is already fully billed');
+        if (amount > 0) postInstallment(r, { no: null, date: d, desc: r.name + ' payoff', amount });
+        q('UPDATE installments SET settled_date = ? WHERE id = ?').run(d, id);
+      });
+      return sendJson(res, 200, { ok: true });
+    }
+    if (!m[2] && method === 'PUT') {
+      const b = await readBody(req);
+      tx(() => {
+        const r = current(b), v = installmentValues(b, (c) => ownCard(user.id, c)), [, , cat, , tenor, nextDate] = v;
+        if (tenor < r.billed) throw bad('Number of months cannot be less than the months already billed');
+        if (cat !== r.category) ensureCategory(user.id, cat);
+        q('UPDATE installments SET card_id=?, name=?, category=?, amount=?, tenor=?, next_date=?, holds_limit=?, bill_day=? WHERE id=?')
+          .run(...v, nextDate === r.next_date ? r.bill_day : Number(nextDate.slice(8)), id);
+      });
+      return sendJson(res, 200, { ok: true });
+    }
+    if (!m[2] && method === 'DELETE') {
+      // Its transactions stay as normal purchases.
+      tx(() => {
+        q('UPDATE transactions SET installment_id = NULL, installment_no = NULL WHERE installment_id = ?').run(id);
+        q('DELETE FROM installments WHERE id = ?').run(id);
+      });
       return sendJson(res, 200, { ok: true });
     }
   }
